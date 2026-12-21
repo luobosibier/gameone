@@ -1,0 +1,20 @@
+# Godot 4
+.godot/
+.godot_user/
+*.import
+
+# Dev screenshots & local scratch
+_shot_*.png
+.workbuddy/
+tests/_tmp_list.gd
+tests/_tmp_list.gd.uid
+
+# Local archive / AI handoff drafts (kept locally, excluded from GitHub)
+HANDOFF-交接文档.md
+项目现状与交接总览.md
+热月前夜-开发计划.md
+热月前夜-卡牌扩充方案.md
+热月前夜-v2.0-修订与扩展方案.md
+热月前夜-规则说明书.md
+热月前夜-规则说明书-v2.0.md
+热月前夜-规则说明书-v2.1.md
