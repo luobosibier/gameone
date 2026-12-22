@@ -1,324 +1,278 @@
 extends Control
-## 正式地图视图：按法国真实轮廓绘制六边形版图，右下角方形内嵌巴黎城区图。
-##
-## 几何做法：整条国境线是一条共享折线（COAST），六个区域各自取一段海岸/边境
-## + 与中部共享的五边形边，因此相邻区域严格共边、不会出现缝隙。
-## 坐标全部归一化（x 向东、y 向南，0..1），绘制时统一映射并允许轻微横向拉伸（≤1.15）
-## 以更充分地利用宽屏空间。
-
+## 主图用 Lambert-93 投影。所有点击与标注共用同一个视图变换。
 signal area_clicked(area_id: String)
 
 const AreaControl := preload("res://core/area_control.gd")
-
-const FACTION_COLORS := {
-	"royalist": Color(0.64, 0.60, 0.54),
-	"constitutionalist": Color(0.28, 0.52, 0.95),
-	"girondin": Color(0.24, 0.72, 0.38),
-	"jacobin": Color(0.88, 0.24, 0.20),
-	"hebertist": Color(0.97, 0.66, 0.16),
-}
-const FACTION_SHORT := {
-	"royalist": "王", "constitutionalist": "宪", "girondin": "吉",
-	"jacobin": "雅", "hebertist": "埃",
-}
-
-const BG := Color(0.072, 0.082, 0.102)
-const SEA := Color(0.080, 0.100, 0.128)
-const LAND := Color(0.152, 0.168, 0.190)
-const LAND_DIM := Color(0.128, 0.140, 0.160)
-const BORDER := Color(0.40, 0.43, 0.48)
-const GOLD := Color(0.86, 0.72, 0.36)
-const TEXT := Color(0.92, 0.93, 0.95)
-const TEXT_DIM := Color(0.62, 0.66, 0.72)
-const RIVER := Color(0.28, 0.46, 0.68)
-
-# ---------------- 国境线（顺时针，自敦刻尔克起） ----------------
-const COAST := [
-	Vector2(0.620, 0.030),  # 0  敦刻尔克
-	Vector2(0.550, 0.062),  # 1  加来
-	Vector2(0.470, 0.095),  # 2  布洛涅
-	Vector2(0.400, 0.135),  # 3  迪耶普
-	Vector2(0.380, 0.200),  # 4  勒阿弗尔
-	Vector2(0.310, 0.140),  # 5  科唐坦（瑟堡）
-	Vector2(0.225, 0.245),  # 6  圣马洛
-	Vector2(0.160, 0.275),  # 7  北布列塔尼
-	Vector2(0.065, 0.315),  # 8  布列斯特
-	Vector2(0.090, 0.380),  # 9  南布列塔尼
-	Vector2(0.145, 0.440),  # 10 洛里昂
-	Vector2(0.205, 0.470),  # 11 南特
-	Vector2(0.205, 0.550),  # 12 拉罗谢尔
-	Vector2(0.225, 0.650),  # 13 波尔多
-	Vector2(0.220, 0.760),  # 14 比亚里茨
-	Vector2(0.330, 0.820),  # 15 西比利牛斯
-	Vector2(0.470, 0.845),  # 16 中比利牛斯
-	Vector2(0.520, 0.830),  # 17 佩皮尼昂
-	Vector2(0.620, 0.750),  # 18 蒙彼利埃
-	Vector2(0.700, 0.700),  # 19 马赛
-	Vector2(0.760, 0.670),  # 20 土伦
-	Vector2(0.830, 0.615),  # 21 尼斯
-	Vector2(0.880, 0.550),  # 22 南阿尔卑斯
-	Vector2(0.860, 0.470),  # 23 北阿尔卑斯
-	Vector2(0.780, 0.400),  # 24 日内瓦
-	Vector2(0.800, 0.350),  # 25 汝拉
-	Vector2(0.830, 0.310),  # 26 巴塞尔
-	Vector2(0.850, 0.250),  # 27 斯特拉斯堡
-	Vector2(0.800, 0.180),  # 28 洛林
-	Vector2(0.720, 0.120),  # 29 卢森堡
-	Vector2(0.660, 0.080),  # 30 阿登
-]
-
-# 中部五边形（相邻两区的交点，由五个区域共享）
-const V_NW := Vector2(0.380, 0.300)
-const V_NE := Vector2(0.650, 0.290)
-const V_E := Vector2(0.700, 0.520)
-const V_S := Vector2(0.520, 0.690)
-const V_W := Vector2(0.310, 0.520)
-
+const France := preload("res://scenes/maps/france_1789.gd")
+const Paris := preload("res://scenes/maps/paris_1790.gd")
+const RELIEF := preload("res://assets/maps/relief.jpg")
 const REGION_ORDER := ["north", "east", "southeast", "southwest", "west", "center"]
 const DISTRICT_ORDER := ["paris_tuileries", "paris_commune", "paris_saint_antoine", "paris_saint_germain"]
-
+const INK := Color("#12232b")
+const PAPER := Color("#fff0c9")
+const GOLD := Color("#e2bc72")
+const FACTION_COLORS := {
+	"royalist": Color("#c2b5a2"), "constitutionalist": Color("#6198f2"),
+	"girondin": Color("#57c987"), "jacobin": Color("#f26a57"), "hebertist": Color("#f2b445")
+}
+const CENTERS := {
+	"north": Vector2(652,150), "east": Vector2(900,414), "west": Vector2(403,350),
+	"center": Vector2(647,517), "southwest": Vector2(495,747), "southeast": Vector2(838,687),
+	"paris_tuileries": Vector2(417,340), "paris_commune": Vector2(735,310),
+	"paris_saint_antoine": Vector2(979,468), "paris_saint_germain": Vector2(579,700)
+}
+const CITIES := {
+	"巴黎": Vector2(652,259), "里昂": Vector2(842,601), "波尔多": Vector2(417,698),
+	"马赛": Vector2(892,873), "里尔": Vector2(704,61), "南特": Vector2(356,430),
+	"斯特拉斯堡": Vector2(1050,278), "图卢兹": Vector2(574,841), "布雷斯特": Vector2(146,283)
+}
+const TERRAIN := Rect2(-550, -180, 2350, 1400)
 var state = null
 var highlight_areas: Array = []
-var _polys: Dictionary = {}
+var _polys := {}
+var _extra: Array = []
+var _holes: Array = []
 var _hover := ""
+var _inset: Rect2
+var _expanded := true
+var _large_paris := false
+const PLAN := preload("res://assets/maps/paris_1790.jpg")
+var _view := Transform2D.IDENTITY
+var _zoom := 1.0
+var _pan := Vector2.ZERO
+var _dragging := false
+var drawer_width := 0.0:
+	set(value):
+		drawer_width = value
+		queue_redraw()
+
+func _map_center() -> Vector2:
+	# 预留巴黎小图右侧的空隙，使菜单展开时仍可点选东部与科西嘉。
+	if drawer_width > 0:
+		return Vector2((size.x - drawer_width + 160) * 0.5, size.y * 0.5)
+	return size * 0.5
+
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
+	mouse_exited.connect(_clear_hover)
 
 func setup(p_state) -> void:
 	state = p_state
+	_expanded = true
+	reset_view()
+
+func reset_view() -> void:
+	_pan = Vector2.ZERO
+	_large_paris = false
+	_zoom = 1.0
+	_clear_hover()
 	queue_redraw()
 
 func set_highlight(areas: Array) -> void:
-	highlight_areas = areas.duplicate()
+	highlight_areas = areas
 	queue_redraw()
 
-func _notification(what: int) -> void:
-	if what == NOTIFICATION_MOUSE_EXIT:
-		if _hover != "":
-			_hover = ""
-			queue_redraw()
+func _region_polygon(id: String) -> Array:
+	return France.REGIONS[id]
 
-func _process(_delta: float) -> void:
-	var mp := get_local_mouse_position()
-	var hit := ""
-	for area_id in _polys.keys():
-		if Geometry2D.is_point_in_polygon(mp, _polys[area_id]):
-			hit = str(area_id)
-			break
-	if hit != _hover:
-		_hover = hit
-		queue_redraw()
+func _clear_hover() -> void:
+	_hover = ""
+	_dragging = false
+	tooltip_text = ""
+	queue_redraw()
+
+func _hit(point: Vector2) -> String:
+	if _inset.has_point(point):
+		for id in DISTRICT_ORDER:
+			if _polys.has(id) and Geometry2D.is_point_in_polygon(point, _polys[id]):
+				return id
+		return ""
+	for hole in _holes:
+		if Geometry2D.is_point_in_polygon(point, hole):
+			return ""
+	for island in _extra:
+		if Geometry2D.is_point_in_polygon(point, island[1]):
+			return island[0]
+	for id in REGION_ORDER:
+		if _polys.has(id) and Geometry2D.is_point_in_polygon(point, _polys[id]):
+			return id
+	return ""
 
 func _gui_input(event: InputEvent) -> void:
-	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		var pos: Vector2 = event.position
-		for area_id in _polys.keys():
-			if Geometry2D.is_point_in_polygon(pos, _polys[area_id]):
-				area_clicked.emit(str(area_id))
-				accept_event()
-				return
-
-# =====================================================================
-# 绘制
-# =====================================================================
-func _draw() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), BG)
-	var font: Font = ThemeDB.fallback_font
-	_polys = {}
-
-	var w: float = size.x
-	var h: float = size.y
-	var paris_h: float = clampf(h * 0.30, 210.0, 268.0)
-	var map_h: float = h - paris_h - 18.0
-
-	# 归一化 -> 屏幕：等比 + 允许最多 1.15 倍横向拉伸
-	var bmin := Vector2(0.055, 0.020)
-	var bmax := Vector2(0.895, 0.860)
-	var base: float = minf((w - 20.0) / (bmax.x - bmin.x), (map_h - 14.0) / (bmax.y - bmin.y))
-	var sx: float = minf(base * 1.15, (w - 20.0) / (bmax.x - bmin.x))
-	var sy: float = base
-	var off := Vector2(
-		(w - (bmax.x - bmin.x) * sx) * 0.5 - bmin.x * sx,
-		8.0 - bmin.y * sy
-	)
-
-	var to_screen := func(p: Vector2) -> Vector2:
-		return Vector2(p.x * sx + off.x, p.y * sy + off.y)
-
-	# 海面 + 国土轮廓铺底
-	draw_rect(Rect2(0, 0, w, map_h + 10.0), SEA)
-	var coast_screen := PackedVector2Array()
-	for p in COAST:
-		coast_screen.append(to_screen.call(p))
-	draw_colored_polygon(coast_screen, LAND_DIM)
-	var outline := coast_screen.duplicate()
-	outline.append(coast_screen[0])
-	draw_polyline(outline, Color(0.46, 0.50, 0.56, 0.8), 2.0, true)
-
-	# 六个区域
-	for area_id in REGION_ORDER:
-		var screen := PackedVector2Array()
-		for p in _region_polygon(area_id):
-			screen.append(to_screen.call(p))
-		_polys[area_id] = screen
-		_draw_region(font, screen, area_id, false)
-
-	# 巴黎内嵌
-	_draw_paris(font, Rect2(4.0, map_h + 10.0, w - 8.0, paris_h))
-
-	# 图例（左上角海面）
-	_draw_legend(font, Vector2(14.0, 26.0))
-
-func _region_polygon(area_id: String) -> Array:
-	match area_id:
-		"north":
-			return [COAST[5], COAST[4], COAST[3], COAST[2], COAST[1], COAST[0], COAST[30], V_NE, V_NW]
-		"west":
-			return [COAST[5], COAST[6], COAST[7], COAST[8], COAST[9], COAST[10], COAST[11], V_W, V_NW]
-		"southwest":
-			return [COAST[11], COAST[12], COAST[13], COAST[14], COAST[15], COAST[16], COAST[17], V_S, V_W]
-		"southeast":
-			return [COAST[17], COAST[18], COAST[19], COAST[20], COAST[21], COAST[22], COAST[23], V_E, V_S]
-		"east":
-			return [COAST[23], COAST[24], COAST[25], COAST[26], COAST[27], COAST[28], COAST[29], COAST[30], V_NE, V_E]
-		"center":
-			return [V_NW, V_NE, V_E, V_S, V_W]
-	return []
-
-func _centroid(poly: PackedVector2Array) -> Vector2:
-	var sum := Vector2.ZERO
-	for p in poly:
-		sum += p
-	return sum / float(maxi(1, poly.size()))
-
-func _draw_region(font: Font, poly: PackedVector2Array, area_id: String, small: bool) -> void:
-	var controller := ""
-	if state != null:
-		controller = AreaControl.control_of(state, area_id)
-	var is_hover: bool = _hover == area_id
-	var is_valid: bool = area_id in highlight_areas
-
-	draw_colored_polygon(poly, LAND)
-	if is_valid and highlight_areas.size() <= 6:
-		draw_colored_polygon(poly, Color(GOLD.r, GOLD.g, GOLD.b, 0.10))
-	if is_hover:
-		draw_colored_polygon(poly, Color(1, 1, 1, 0.07))
-
-	var border := BORDER
-	var bw := 1.6
-	if controller != "":
-		border = FACTION_COLORS[controller]
-		bw = 3.2
-	if is_valid:
-		border = GOLD
-		bw = 3.2
-	var closed := poly.duplicate()
-	closed.append(poly[0])
-	draw_polyline(closed, border, bw, true)
-
-	var c := _centroid(poly)
-	var name: String = ""
-	var meta: String = ""
-	if state != null:
-		if state.REGIONS.has(area_id):
-			name = str(state.REGIONS[area_id]["name"])
-			meta = "价值 %d · 安定 %d" % [state.area_value(area_id), state.area_stable(area_id)]
-		else:
-			name = str(state.DISTRICTS[area_id]["name"])
-			meta = "安定 %d" % state.area_stable(area_id)
-	else:
-		name = str({"north": "北部", "east": "东部", "southeast": "东南", "southwest": "西南", "west": "西部", "center": "中部"}.get(area_id, area_id))
-
-	draw_string(font, c + Vector2(-70, -2), name, HORIZONTAL_ALIGNMENT_CENTER, 140, 20 if not small else 12, TEXT)
-	if not small:
-		draw_string(font, c + Vector2(-70, 18), meta, HORIZONTAL_ALIGNMENT_CENTER, 140, 12, TEXT_DIM)
-
 	if state == null:
 		return
+	if event is InputEventMouseMotion:
+		if _dragging and event.button_mask & MOUSE_BUTTON_MASK_RIGHT:
+			_pan += event.relative
+			queue_redraw()
+			return
+		var id := _hit(event.position)
+		if id != _hover:
+			_hover = id
+			tooltip_text = _describe(id) if id != "" else ""
+			queue_redraw()
+	if event is InputEventMouseButton:
+		if event.button_index == MOUSE_BUTTON_RIGHT:
+			_dragging = event.pressed
+		if not event.pressed:
+			return
+		if event.button_index == MOUSE_BUTTON_LEFT:
+			if _inset.has_point(event.position) and event.position.y < _inset.position.y + 38:
+				if _expanded and event.position.x < _inset.end.x - 56:
+					_large_paris = not _large_paris
+				else:
+					_expanded = not _expanded
+					_large_paris = false
+				_clear_hover()
+				return
+			var id := _hit(event.position)
+			if id != "":
+				area_clicked.emit(id)
+		elif event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+			var old := _zoom
+			_zoom = clampf(_zoom * (1.15 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 1.15), 1.0, 3.4)
+			_pan += (event.position - _map_center() - _pan) * (1.0 - _zoom / old)
+			if _zoom == 1.0:
+				_pan = Vector2.ZERO
+			_clear_hover()
+		elif event.button_index == MOUSE_BUTTON_MIDDLE:
+			reset_view()
 
-	var chips: Array = []
+func _describe(id: String) -> String:
+	var info: Dictionary = state.REGIONS.get(id, state.DISTRICTS.get(id))
+	var owner := AreaControl.control_of(state, id)
+	var desc := "%s　控制方 %s　安定 %d" % [info.name, state.FACTION_NAMES.get(owner, "无"), state.area_stable(id)]
+	if id in REGION_ORDER:
+		desc += "　价值 %d" % state.area_value(id)
 	for f in state.FACTION_IDS:
-		var n: int = state.influence_in(area_id, f)
+		var n: int = state.influence_in(id, f)
 		if n > 0:
-			chips.append({"f": f, "n": n})
-	if chips.is_empty():
+			desc += "\n%s　%d" % [state.FACTION_NAMES[f], n]
+	return desc
+
+func _draw() -> void:
+	_polys.clear()
+	_holes.clear()
+	_extra.clear()
+	var s := minf((size.y - 160) / 1070.0, (size.x - 330) / 1120.0)
+	if drawer_width > 0:
+		s = minf(s, (size.x - drawer_width - _map_center().x - 17) / 620.0)
+	s *= _zoom
+	var origin := _map_center() - Vector2(625, 538) * s
+	var low := size - Vector2(drawer_width, 0) - TERRAIN.end * s - origin
+	var high := -TERRAIN.position * s - origin
+	_pan = _pan.clamp(low.min(Vector2.ZERO), high.max(Vector2.ZERO))
+	_view = Transform2D(0, Vector2.ONE * s, 0, origin + _pan)
+	draw_rect(Rect2(Vector2.ZERO, size), INK)
+	draw_texture_rect(RELIEF, _view * TERRAIN, false)
+	if state == null:
+		draw_rect(Rect2(Vector2.ZERO, size), Color(INK, 0.42))
 		return
-	var r := 13.0 if not small else 8.0
-	var gap := 6.0 if not small else 4.0
-	var total := 0.0
-	for ch in chips:
-		total += r * 2.0 + gap
-	total -= gap
-	var cx := c.x - total * 0.5 + r
-	var cy := c.y + (32.0 if not small else 17.0)
-	for ch in chips:
-		var col: Color = FACTION_COLORS[str(ch["f"])]
-		draw_circle(Vector2(cx, cy), r, col)
-		draw_arc(Vector2(cx, cy), r, 0.0, TAU, 24, Color(0, 0, 0, 0.55), 1.4)
-		draw_string(font, Vector2(cx - r, cy + (5.0 if not small else 3.5)), str(ch["n"]), HORIZONTAL_ALIGNMENT_CENTER, r * 2.0, 13 if not small else 9, Color.WHITE)
-		cx += r * 2.0 + gap
+	for id in REGION_ORDER:
+		_polys[id] = _view * PackedVector2Array(_region_polygon(id))
+		_paint(id, _polys[id])
+		for points in France.ISLANDS.get(id, []):
+			var poly: PackedVector2Array = _view * PackedVector2Array(points)
+			_extra.append([id, poly])
+			_paint(id, poly)
+	for points in France.ENCLAVES:
+		var hole := _view * PackedVector2Array(points)
+		_holes.append(hole)
+		draw_colored_polygon(hole, Color(INK, 0.55))
+		_outline(hole, PAPER, 1)
+	for line in France.RIVERS:
+		draw_polyline(_view * PackedVector2Array(line), Color("#326981cf"), 1.3 * sqrt(_zoom), true)
+	_text("大　西　洋", _view * Vector2(85, 560), 24, Color("#a7ced6"))
+	_text("地　中　海", _view * Vector2(947, 1006), 19, Color("#a7ced6"))
+	_text("英 吉 利 海 峡", _view * Vector2(301, 83), 15, Color("#a7ced6"))
+	_text("瑞 士 邦 联", _view * Vector2(1134, 482), 16, Color("#d3d1bc"))
+	_text("奥 属 尼 德 兰", _view * Vector2(862, 74), 16, Color("#d3d1bc"))
+	_text("西 班 牙", _view * Vector2(374, 1000), 18, Color("#d3d1bc"))
+	if drawer_width == 0:
+		_text("神 圣 罗 马 帝 国", _view * Vector2(1300, 238), 19, Color("#d3d1bc"))
+		_text("科西嘉", _view * Vector2(1284, 963), 13, PAPER)
+	for city in CITIES:
+		var pos: Vector2 = _view * CITIES[city]
+		var capital: bool = city == "巴黎"
+		draw_circle(pos, 7 if capital else 4, INK, true, -1, true)
+		draw_circle(pos, 5 if capital else 2.5, GOLD if capital else PAPER, true, -1, true)
+		_text(city, pos + Vector2(31 if capital else 27, 0), 17 if capital else 12, PAPER)
+	for id in REGION_ORDER:
+		_marker(id, _view * CENTERS[id], false)
+	_draw_paris()
 
-func _draw_paris(font: Font, rect: Rect2) -> void:
-	draw_rect(rect, Color(0.112, 0.122, 0.142))
-	draw_rect(rect, Color(0.34, 0.37, 0.42), false, 1.2)
+func _outline(poly: PackedVector2Array, color: Color, width: float) -> void:
+	var loop := poly.duplicate()
+	loop.append(poly[0])
+	draw_polyline(loop, color, width, true)
 
-	var majority := ""
-	if state != null:
-		majority = AreaControl.paris_majority_holder(state)
-	var head := "巴黎"
-	if majority != "" and state != null:
-		head += "　多数：%s" % str(state.FACTION_NAMES.get(majority, majority))
-	draw_string(font, rect.position + Vector2(14, 24), head, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, GOLD if majority != "" else TEXT)
-	draw_string(font, rect.position + Vector2(rect.size.x - 268, 24), "控制 ≥2 区且严格最多 → 记分 +3", HORIZONTAL_ALIGNMENT_RIGHT, 256, 12, TEXT_DIM)
+func _paint(id: String, poly: PackedVector2Array, local := false) -> void:
+	var owner := AreaControl.control_of(state, id)
+	var tint: Color = FACTION_COLORS.get(owner, Color("#c2ac82"))
+	if local:
+		draw_colored_polygon(poly, Color("#7b61352a"))
+	if owner != "":
+		draw_colored_polygon(poly, Color(tint, 0.38 if local else 0.24))
+	if _hover == id:
+		draw_colored_polygon(poly, Color(PAPER, 0.28))
+	var edge := Color("#fbd884") if id in highlight_areas else Color("#e1d3afbe")
+	_outline(poly, Color(INK, 0.8), 3.5 if local else 4)
+	_outline(poly, Color.WHITE if id == _hover else edge, 2.2 if id in highlight_areas else 1.25)
 
-	# 左侧方形城区图，右侧文字说明
-	var pad_top := 34.0
-	var side: float = minf(rect.size.y - pad_top - 8.0, 224.0)
-	var origin := rect.position + Vector2(14, pad_top)
-	var city := Rect2(origin, Vector2(side, side))
+func _text(txt: String, pos: Vector2, px: int, color: Color) -> void:
+	var font := ThemeDB.fallback_font
+	var p := (pos + Vector2(-90, (font.get_ascent(px) - font.get_descent(px)) * 0.5)).round()
+	draw_string_outline(font, p, txt, HORIZONTAL_ALIGNMENT_CENTER, 180, px, 5, Color(INK, 0.92))
+	draw_string(font, p, txt, HORIZONTAL_ALIGNMENT_CENTER, 180, px, color)
 
-	var quads := {
-		"paris_tuileries": [Vector2(0.02, 0.04), Vector2(0.49, 0.10), Vector2(0.49, 0.47), Vector2(0.02, 0.41)],
-		"paris_commune": [Vector2(0.49, 0.10), Vector2(0.98, 0.02), Vector2(0.98, 0.41), Vector2(0.49, 0.47)],
-		"paris_saint_germain": [Vector2(0.02, 0.41), Vector2(0.49, 0.47), Vector2(0.49, 0.96), Vector2(0.02, 0.88)],
-		"paris_saint_antoine": [Vector2(0.49, 0.47), Vector2(0.98, 0.41), Vector2(0.98, 0.92), Vector2(0.49, 0.96)],
-	}
-	# 塞纳河（横向穿过四个区）
-	var river := PackedVector2Array()
-	for rp in [Vector2(-0.02, 0.44), Vector2(0.49, 0.455), Vector2(1.02, 0.39)]:
-		river.append(city.position + Vector2(rp.x * city.size.x, rp.y * city.size.y))
+func _marker(id: String, pos: Vector2, local: bool) -> void:
+	var info: Dictionary = state.REGIONS.get(id, state.DISTRICTS.get(id))
+	var owner := AreaControl.control_of(state, id)
+	var color: Color = FACTION_COLORS.get(owner, PAPER)
+	_text(info.name, pos - Vector2(0, 9), 14 if local else 22, Color.WHITE if _hover == id else PAPER)
+	var present := []
+	for f in state.FACTION_IDS:
+		if state.influence_in(id, f) > 0:
+			present.append(f)
+	var spacing := 17 if local else 22
+	var y := 12 if local else 18
+	var w := maxi(1, present.size()) * spacing + 8
+	var box := Rect2(pos + Vector2(-w * 0.5, y - spacing * 0.5 - 3), Vector2(w, spacing + 6))
+	draw_rect(box, Color(INK, 0.94))
+	draw_rect(box, color, false, 1.5)
+	if present.is_empty():
+		_text("–", pos + Vector2(0, y), 12, PAPER)
+	for i in range(present.size()):
+		var f: String = present[i]
+		var p := pos + Vector2((i - (present.size() - 1) * 0.5) * spacing, y)
+		draw_circle(p, spacing * 0.44, FACTION_COLORS[f], true, -1, true)
+		draw_string(ThemeDB.fallback_font, (p + Vector2(-12, 5)).round(), str(state.influence_in(id, f)), HORIZONTAL_ALIGNMENT_CENTER, 24, 12 if local else 14, Color.BLACK)
 
-	for area_id in DISTRICT_ORDER:
-		var screen := PackedVector2Array()
-		for p in quads[area_id]:
-			screen.append(city.position + Vector2(p.x * city.size.x, p.y * city.size.y))
-		_polys[area_id] = screen
-		_draw_region(font, screen, area_id, true)
-	draw_polyline(river, RIVER, 7.0, true)
-
-	# 右侧说明
-	var tx := city.end.x + 22.0
-	var ty := origin.y + 18.0
-	if state != null:
-		draw_string(font, Vector2(tx, ty), "各区控制", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, TEXT_DIM)
-		ty += 24.0
-		for area_id in DISTRICT_ORDER:
-			var ctl := AreaControl.control_of(state, area_id)
-			var nm := str(state.DISTRICTS[area_id]["name"])
-			var who := "争夺中"
-			var col := TEXT_DIM
-			if ctl != "":
-				who = str(state.FACTION_NAMES.get(ctl, ctl))
-				col = FACTION_COLORS[ctl].lightened(0.35)
-			draw_string(font, Vector2(tx, ty), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, TEXT_DIM)
-			draw_string(font, Vector2(tx + 116, ty), who, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, col)
-			ty += 20.0
-
-func _draw_legend(font: Font, pos: Vector2) -> void:
-	var x := pos.x
-	for f in ["royalist", "constitutionalist", "girondin", "jacobin", "hebertist"]:
-		draw_circle(Vector2(x + 6, pos.y - 4), 6.0, FACTION_COLORS[f])
-		var label: String = str({"royalist": "王党", "constitutionalist": "立宪", "girondin": "吉伦特", "jacobin": "雅各宾", "hebertist": "埃贝尔"}.get(f, f))
-		draw_string(font, Vector2(x + 17, pos.y), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, TEXT_DIM)
-		x += 88.0
+func _draw_paris() -> void:
+	var w := 826 if _large_paris else 350
+	var h := 657 if _large_paris else (309 if _expanded else 38)
+	_inset = Rect2(19, size.y - 82 - h, w, h)
+	var corner := _inset.position
+	draw_rect(_inset, Color("#142730fa"))
+	draw_rect(_inset, GOLD, false, 1.5)
+	var holder := AreaControl.paris_majority_holder(state)
+	_text("巴黎  1790", corner + Vector2(61,19), 17, GOLD)
+	_text("多数 " + str(state.FACTION_NAMES.get(holder, "无")), corner + Vector2(171,19), 14, PAPER)
+	if _expanded:
+		_text("缩小" if _large_paris else "放大", corner + Vector2(w - 83,19), 14, GOLD)
+	_text("−" if _expanded else "+", corner + Vector2(w - 26,18), 22, GOLD)
+	if not _expanded:
+		return
+	# 原图的内框范围与四个交互多边形共享像素坐标。
+	var src := Rect2(105, 105, 1086, 811)
+	var dest := Rect2(corner + Vector2(6,38), Vector2(w - 12, h - 44))
+	var scale_xy := dest.size / src.size
+	var view := Transform2D(0, scale_xy, 0, dest.position - src.position * scale_xy)
+	draw_texture_rect_region(PLAN, dest, src)
+	for id in DISTRICT_ORDER:
+		_polys[id] = view * PackedVector2Array(Paris.DISTRICTS[id])
+		_paint(id, _polys[id], true)
+	draw_polyline(view * PackedVector2Array(Paris.SEINE), Color("#39778dbb"), 7 if _large_paris else 3.5, true)
+	for id in DISTRICT_ORDER:
+		_marker(id, view * CENTERS[id], not _large_paris)

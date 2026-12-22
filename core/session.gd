@@ -34,6 +34,7 @@ const HAND_LIMIT := DeckManager.HARD_HAND_CAP
 const PLAY_CAP := 8
 
 # ---------- 对外状态 ----------
+var chronicle := preload("res://core/chronicle.gd").new()
 var state = null
 var rng = null
 var seed_value := 20260905
@@ -78,13 +79,18 @@ var _keep_queue: Array = []
 # =====================================================================
 # 初始化
 # =====================================================================
-func setup(p_seed: int = 20260905, p_players: int = 5) -> void:
+func setup(p_seed: int = 20260905, p_players: int = 5, slots: Dictionary = {}) -> void:
+	chronicle.reset()
 	seed_value = p_seed
 	player_count = p_players
 	rng = SeededRng.new()
 	rng.setup(p_seed)
 	state = GameStateScript.create_default()
-	Variants.setup(state, p_players)
+	if slots.is_empty():
+		Variants.setup(state, p_players)
+	else:
+		ai_factions = Variants.setup_custom(state, slots)
+		player_count = Variants.player_count_of(state)
 	Academy.setup(state, rng)
 	DeckManager.initialize_decks(state, rng)
 	log_lines = []
@@ -94,7 +100,8 @@ func setup(p_seed: int = 20260905, p_players: int = 5) -> void:
 	pending = {}
 	_target_queue = []
 	_step = "ROUND_START"
-	_add_log("对局开始：%d 人局 / 种子 %d / 规则 v3.0（轻量化非对称版）" % [p_players, p_seed], "")
+	var seats := "%d 人局" % p_players if slots.is_empty() else "%d 名玩家、%d 个 AI" % [player_count - ai_factions.size(), ai_factions.size()]
+	_add_log("对局开始：%s / 种子 %d / 规则 v3.0（轻量化非对称版）" % [seats, p_seed], "")
 	advance()
 
 func is_over() -> bool:
@@ -129,6 +136,9 @@ func choose(index: int) -> void:
 	var p := pending
 	pending = {}
 	_apply(p, opt)
+	# 手选多个目标时，最后一次选择才完成整个事件。
+	if _target_queue.is_empty():
+		chronicle.finish(state)
 	advance()
 
 func _step_once() -> void:
@@ -171,9 +181,11 @@ func _step_a() -> void:
 		if cid == "":
 			break
 		var card: Dictionary = CardData.all_cards().get(cid, {})
+		chronicle.begin(state, cid, "", "时事")
 		var res: Dictionary = CardExecutor.resolve_neutral(state, cid, state.ruling, rng)
 		_add_log("时事【%s】：%s" % [str(card.get("name", cid)), str(res.get("log", ""))], "")
 		_apply_decisions(res.get("decisions", []), state.ruling, "B")
+		chronicle.finish(state)
 	state.phase = "B"
 	_step = "B"
 
@@ -363,6 +375,8 @@ func _step_choose_target() -> void:
 
 	if opts.is_empty():
 		_target_queue.pop_front()
+		if _target_queue.is_empty():
+			chronicle.finish(state)
 		return
 	_set_pending("choose_target", actor, "%s：%s" % [_fname(actor), prompt], opts)
 
@@ -401,8 +415,10 @@ func _step_d_seats() -> void:
 
 func _step_d_thermidor() -> void:
 	if _thermidor_queue.is_empty():
+		chronicle.begin(state, "thermidor", state.ruling, "政变表决")
 		var tres: Dictionary = Parliament.resolve_thermidor_vote(state, _seats, _thermidor_votes)
 		_add_log(str(tres.get("log", "")), state.ruling)
+		chronicle.finish(state, "当权派被推翻" if tres.get("overthrown", false) else "弹劾失败")
 		_seats = Parliament.allocate_seats(state)
 		_debate_queue = Parliament.challenge_order(state, _seats)
 		_debate_idx = 0
@@ -503,6 +519,7 @@ func _begin_decree_vote() -> void:
 
 func _step_d_vote() -> void:
 	if _vote_queue.is_empty():
+		chronicle.begin(state, _chosen_decree, state.ruling, "法令表决")
 		var res: Dictionary = Parliament.run_decree_vote(state, _seats, rng, _votes, _chosen_decree)
 		var card: Dictionary = CardData.all_cards().get(_chosen_decree, {})
 		var txt := "法令【%s】表决：赞成 %d 票 / 反对 %d 票 → " % [
@@ -516,6 +533,8 @@ func _step_d_vote() -> void:
 			txt += "否决！（当权派 -1 民心，王党 +%d VP）" % int(res.get("royal_vp", 0))
 		_add_log(txt, "")
 		_enforce_hand_limits()
+		var verdict := "王室否决" if res.get("vetoed", false) else ("通过" if res.get("passed", false) else "未通过")
+		chronicle.finish(state, "%s　赞成 %d 票 / 反对 %d 票" % [verdict, res.get("yes_seats", 0), res.get("no_seats", 0)])
 		state.phase = "E"
 		_step = "E"
 		return
@@ -550,7 +569,12 @@ func _step_e() -> void:
 	_begin_war_support()
 
 func _run_routine_war_check() -> void:
+	chronicle.begin(state, "declaration", state.ruling, "开战判定")
 	var det: Dictionary = War.determine_war_start(state, rng)
+	if det.get("started", false):
+		chronicle.finish(state)
+	else:
+		chronicle.cancel()
 	if det.get("roll", null) != null:
 		_add_log("开战判定：2d6=%d vs 阈值 %d → %s" % [int(det.get("roll", 0)), int(det.get("threshold", 0)), "战争爆发！" if det.get("started", false) else "暂未开战"], "")
 	else:
@@ -569,6 +593,7 @@ func _begin_war_support() -> void:
 
 func _step_e_support() -> void:
 	if _support_queue.is_empty():
+		chronicle.begin(state, "battle", state.defense_leader, "前线战报")
 		var res: Dictionary = War.resolve_wave(state, rng, _supports, _sabotages, _no_resistance)
 		_add_log("战争第 %d 波：法军 %d vs 反法同盟 %d → %s" % [
 			int(res.get("wave", 0)) + 1,
@@ -576,6 +601,10 @@ func _step_e_support() -> void:
 			int(res.get("enemy_total", 0)),
 			str(res.get("log", "")),
 		], "")
+		var report := "宣布不抵抗，法军战败" if _no_resistance else "法军 %d　联军 %d" % [res.get("france_total", 0), res.get("enemy_total", 0)]
+		if not _no_resistance:
+			report += "　法国获胜" if int(res.get("france_total",0)) >= int(res.get("enemy_total",0)) else "法国战败"
+		chronicle.finish(state, report)
 		if str(res.get("victory", "")) != "":
 			winner = str(res.get("winner", ""))
 			victory_info = {"winner": winner, "reason": str(res.get("victory", "")), "scores": Victory.final_scores(state)}
@@ -745,11 +774,13 @@ func _apply(p: Dictionary, opt: Dictionary) -> void:
 
 		"refuse":
 			var challenger := str(_cur_debate.get("challenger", ""))
+			chronicle.begin(state, "debate", challenger, "议会辩论")
 			var defender := str(_cur_debate.get("defender", ""))
 			var area := str(_cur_debate.get("area", ""))
 			var c_tok := str(_cur_debate.get("c_token", ""))
 			var d_tok := str(v.get("token", ""))
 			if bool(v.get("refuse", false)):
+				chronicle.describe(_fname(defender) + " 拒绝应战")
 				Parliament._add_popularity(state, challenger, 1)
 				_add_log("议会辩论：%s 避战，%s +1 民心" % [_fname(defender), _fname(challenger)], challenger)
 				_debate_idx += 1
@@ -759,6 +790,7 @@ func _apply(p: Dictionary, opt: Dictionary) -> void:
 				var res: Dictionary = Parliament._resolve_debate(state, challenger, defender, area, _seats, rng, true, c_tok, d_tok, true)
 				if res.get("ok", false):
 					var w := str(res.get("winner", ""))
+					chronicle.describe("%s %d 对 %s %d　%s" % [_fname(challenger), res.get("c_total",0), _fname(defender), res.get("d_total",0), _fname(w) + "胜" if w != "" else "平局"])
 					var vp_note := ("，立宪获 +%d VP" % int(res.get("vp_gained", 0))) if int(res.get("vp_gained", 0)) > 0 else ""
 					_add_log("议会辩论 %s vs %s @%s：%d vs %d → %s%s" % [
 						_fname(challenger), _fname(defender), _aname(area),
@@ -802,6 +834,7 @@ func _apply(p: Dictionary, opt: Dictionary) -> void:
 
 		"war_declare":
 			if bool(v.get("declare", false)):
+				chronicle.begin(state, "declaration", state.ruling, "主动宣战")
 				var dres := War.declare_war_actively(state)
 				_add_log(str(dres.get("log", "")), state.ruling)
 				_begin_war_support()
@@ -825,7 +858,9 @@ func _apply(p: Dictionary, opt: Dictionary) -> void:
 
 		"restoration_coup":
 			if bool(v.get("coup", false)):
+				chronicle.begin(state, "restoration", "royalist", "复辟政变")
 				var rc := War.restoration_coup(state, rng)
+				chronicle.finish(state, str(rc.get("log", "")))
 				_add_log(str(rc.get("log", "")), "royalist")
 				if str(rc.get("victory", "")) != "":
 					winner = "royalist"
@@ -848,13 +883,18 @@ func _play_card(use: int, scholar_id := "") -> void:
 	var interactive := _is_human_turn(_cur)
 	match use:
 		CardUse.AP:
+			var owner := CardExecutor.get_faction(_cur_card)
+			if owner != _cur and owner in state.FACTION_IDS and not CardData.is_home(_cur_card):
+				chronicle.begin(state, _cur_card, _cur, "行动点触发")
 			var res: Dictionary = CardExecutor.play_for_ap(state, _cur, _cur_card, rng, interactive)
 			_cur_ap = int(res.get("ap", 0))
+			chronicle.describe("%s获得 %d AP，触发他派事件" % [_fname(_cur), _cur_ap])
 			_add_log(str(res.get("log", "")), _cur)
 			_apply_decisions(res.get("decisions", []), _cur, "C_ACTION")
 			if _target_queue.is_empty():
 				_step = "C_ACTION"
 		CardUse.EVENT:
+			chronicle.begin(state, _cur_card, _cur, "本命事件" if CardData.is_home(_cur_card) else "历史事件")
 			var res2: Dictionary = CardExecutor.play_event(state, _cur, _cur_card, rng, interactive)
 			_add_log("%s 发动【%s】：%s" % [_fname(_cur), str(CardData.all_cards().get(_cur_card, {}).get("name", _cur_card)), str(res2.get("log", ""))], _cur)
 			_after_card()
@@ -878,7 +918,9 @@ func _play_card(use: int, scholar_id := "") -> void:
 			_cur_ap = int(res4.get("ap", 1))
 			_add_log(str(res4.get("log", "")), _cur)
 			if scholar_id != "":
+				chronicle.begin(state, scholar_id, _cur, "研究完成")
 				var rres: Dictionary = Academy.research(state, _cur, scholar_id, _usage, rng, false, true)
+				chronicle.research(state, scholar_id, rres)
 				_add_log("［密谋资助］" + str(rres.get("log", "")), _cur)
 			_step = "C_ACTION"
 
@@ -890,6 +932,7 @@ func _do_action(v: Dictionary) -> void:
 		return
 	if v.has("faction_skill"):
 		var sk := str(v.get("faction_skill", ""))
+		chronicle.begin(state, sk, _cur, "派系行动")
 		var sres := {}
 		if sk == "beg_aid":
 			var hand: Array = state.hands.get(_cur, [])
@@ -902,6 +945,7 @@ func _do_action(v: Dictionary) -> void:
 		return
 	if v.has("ability"):
 		var pid := str(v.get("ability", ""))
+		chronicle.begin(state, pid, _cur, "人物行动")
 		var res: Dictionary = Persons.use(state, _cur, pid, rng, _is_human_turn(_cur))
 		_add_log(str(res.get("log", "")), _cur)
 		_apply_decisions(res.get("decisions", []), _cur, "C_ACTION")
@@ -922,7 +966,9 @@ func _do_action(v: Dictionary) -> void:
 		"propaganda":
 			act = ActionExecutor.propaganda(state, _cur, str(o.get("area", "")), _usage, rng)
 		"research":
+			chronicle.begin(state, str(o.get("scholar", "")), _cur, "研究完成")
 			act = ActionExecutor.research(state, _cur, str(o.get("scholar", "")), _usage, rng)
+			chronicle.research(state, str(o.get("scholar", "")), act)
 		"recruit":
 			act = ActionExecutor.recruit(state, _cur, _usage, str(o.get("scholar", "")))
 		_:

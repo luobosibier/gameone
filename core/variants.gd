@@ -1,7 +1,6 @@
 extends RefCounted
 ## 阶段 11/13：人数变体设置。
-## `assignments()` 是座次表的唯一真相来源：规则模块与 UI（开局选座、交接遮挡）都读它，
-## 避免"引擎一套、界面另一套"的漂移。
+## 固定人数变体和自由分配都通过 state.player_assignments 查询控制方。
 
 ## 2 人局：A 控雅各宾+立宪，B 控吉伦特+王党；埃贝尔由巴黎多数持有者代打。
 static func _assignments_2p() -> Dictionary:
@@ -68,6 +67,21 @@ static func setup_2p(state) -> void:
 
 static func setup(state, player_count: int) -> void:
 	_apply(state, player_count)
+
+## 自由分配中每个 AI 独占一个座位，真人编号 0..4 可重复使用。
+static func setup_custom(state, slots: Dictionary) -> Array:
+	state.player_assignments = {}
+	state.hebertist_proxy = ""
+	var bots := []
+	for faction in state.FACTION_IDS:
+		var pid: String = slots[faction]
+		if pid == "ai":
+			pid = str(state.FACTION_IDS.size() + bots.size())
+			bots.append(faction)
+		if not state.player_assignments.has(pid):
+			state.player_assignments[pid] = []
+		state.player_assignments[pid].append(faction)
+	return bots
 
 static func factions_for_player(state, player_id: String) -> Array:
 	return state.player_assignments.get(player_id, [])
