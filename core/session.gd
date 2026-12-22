@@ -847,10 +847,10 @@ func _apply(p: Dictionary, opt: Dictionary) -> void:
 				_add_log("%s 宣布不抵抗！" % _fname(_cur), _cur)
 			elif v.has("support"):
 				_supports[_cur] = int(v.get("value", 0))
-				DeckManager.discard_hand_card(state, _cur, str(v.get("card", "")))
+				DeckManager.discard_hand_card(state, _cur, str(v.support))
 			elif v.has("sabotage"):
 				_sabotages[_cur] = int(v.get("value", 0))
-				DeckManager.discard_hand_card(state, _cur, str(v.get("card", "")))
+				DeckManager.discard_hand_card(state, _cur, str(v.sabotage))
 				if _cur != "royalist":
 					state.popularity[_cur] = maxi(0, state.get_popularity(_cur) - 1)
 			_support_queue.pop_front()
