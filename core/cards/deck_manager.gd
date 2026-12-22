@@ -71,6 +71,13 @@ static func refresh_home_cards(state) -> void:
 static func draw_one(state, faction: String, rng) -> String:
 	if state.main_draw.is_empty():
 		_reshuffle_main(state, rng)
+	# 应急防枯竭：若早期/中期因 ★唯一事件 移出过多导致主牌堆与弃牌堆全部抽空，提前从下一时代补抽 1 张，避免第 2 回合玩家无牌可打
+	if state.main_draw.is_empty():
+		var next_era := CardData.ERA_MID if state.round <= 2 else (CardData.ERA_LATE if state.round <= 4 else "")
+		if next_era != "":
+			var reserve: Array = state.era_draw.get(next_era, [])
+			if not reserve.is_empty():
+				state.main_draw.append(str(reserve.pop_back()))
 	if state.main_draw.is_empty():
 		return ""
 	var cid: String = str(state.main_draw.pop_back())
@@ -78,6 +85,27 @@ static func draw_one(state, faction: String, rng) -> String:
 		state.hands[faction] = []
 	state.hands[faction].append(cid)
 	return cid
+
+## 公平轮流发牌：从当权派顺时针每次发 1 张，消除固定 FACTION_IDS 顺位导致排位靠后的雅各宾/埃贝尔缺牌问题
+static func draw_up_all(state, rng) -> void:
+	var order: Array = []
+	var start_idx: int = state.FACTION_IDS.find(state.ruling)
+	if start_idx < 0:
+		start_idx = 0
+	for i in range(state.FACTION_IDS.size()):
+		var f: String = str(state.FACTION_IDS[(start_idx + i) % state.FACTION_IDS.size()])
+		order.append(f)
+		if not state.hands.has(f):
+			state.hands[f] = []
+	var any_drawn := true
+	while any_drawn:
+		any_drawn = false
+		for f in order:
+			var hand: Array = state.hands.get(f, [])
+			if hand.size() < target_hand_size(state, f):
+				var cid := draw_one(state, f, rng)
+				if cid != "":
+					any_drawn = true
 
 static func draw_up(state, faction: String, rng, custom_target: int = -1) -> int:
 	if not state.hands.has(faction):

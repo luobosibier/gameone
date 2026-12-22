@@ -147,7 +147,7 @@ static func resolve_wave(state, rng, supports := {}, sabotages := {}, no_resista
 	var wave: int = int(state.war.get("current_wave", 0))
 	var seats: Dictionary = Parliament.allocate_seats(state)
 	var enemy_wave: int = wave_strength(state, fought)
-	# 若法军已连胜两波、即将一举夺取【祖国救星】即时胜，第三次反法同盟倾巢合围（敌军决战动员 +3）
+	# 若法军已连胜两波、即将一举夺取【祖国救星】即时胜，第三次反法同盟倾巢合围（敌军决战动员 +5）
 	if wave >= 2:
 		enemy_wave += 5
 	var leader: String = state.defense_leader if state.defense_leader != "" else state.ruling

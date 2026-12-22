@@ -80,7 +80,7 @@ static func resolve_thermidor_vote(state, seats: Dictionary, votes: Dictionary =
 			rebels_yes.append(f)
 
 	if rebel_votes > tyrant_votes:
-		# 推翻当权独裁派！处决其首枚在场核心算子，扣 4 VP、2 民心，恐怖清零
+		# 推翻当权独裁派！处决其首枚在场核心算子，扣 3 VP、1 民心，恐怖清零
 		var executed_name := ""
 		for pid in state.FACTION_PERSONS.get(tyrant, []):
 			if Factions.token_in_play(state, tyrant, str(pid)):
@@ -115,7 +115,7 @@ static func resolve_thermidor_vote(state, seats: Dictionary, votes: Dictionary =
 			"new_ruling": next_ruling,
 			"rebel_votes": rebel_votes,
 			"tyrant_votes": tyrant_votes,
-			"log": "【热月九日政变成功】（反抗票 %d vs 执政票 %d）：%s 倒台（-4 VP%s），倒戈各派 +2 VP，%s 接掌政权！" % [
+			"log": "【热月九日政变成功】（反抗票 %d vs 执政票 %d）：%s 倒台（-3 VP、-1 民心%s），倒戈各派 +1 VP，%s 接掌政权！" % [
 				rebel_votes, tyrant_votes, state.FACTION_NAMES.get(tyrant, tyrant), exec_txt, state.FACTION_NAMES.get(next_ruling, next_ruling)
 			],
 		}
@@ -395,13 +395,16 @@ static func run_decree_vote(state, seats: Dictionary, rng, votes := {}, chosen_i
 static func run_phase(state, rng) -> Dictionary:
 	Factions.reset_debated(state)
 	var seats: Dictionary = allocate_seats(state)
-	var new_ruling: String = ruling_faction(state, seats)
-	state.ruling = new_ruling
-	if state.war.get("at_war", false):
-		state.defense_leader = new_ruling
 	var thermidor := {}
 	if should_run_thermidor(state):
+		# 先对第 6 回合实际执政的原当权派进行热月政变表决，避免未执政者刚凭最高票上台即被斩首
 		thermidor = resolve_thermidor_vote(state, seats)
+		seats = allocate_seats(state)
+	else:
+		var new_ruling: String = ruling_faction(state, seats)
+		state.ruling = new_ruling
+		if state.war.get("at_war", false):
+			state.defense_leader = new_ruling
 	var debates: Array = run_debates(state, seats, rng)
 	var decree: Dictionary = run_decree_vote(state, seats, rng)
 	return {"ok": true, "seats": seats, "ruling": state.ruling, "thermidor": thermidor, "debates": debates, "decree": decree}

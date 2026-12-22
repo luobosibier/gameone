@@ -128,7 +128,7 @@ static func _pick_best_place_area(state, faction: String, candidates: Array) -> 
 	return best
 
 ## 交互或自动在候选区放置 n 点（可重复 count 个不同区）
-static func _place_choice(state, faction: String, candidates: Array, n: int, count: int, ctx: Dictionary, label_prefix: String, extra_decisions: Array = []) -> Dictionary:
+static func _place_choice(state, faction: String, candidates: Array, n: int, count: int, ctx: Dictionary, label_prefix: String, extra_decisions: Array = [], extra_fields: Dictionary = {}) -> Dictionary:
 	var valid: Array = []
 	for c in candidates:
 		var s := str(c)
@@ -138,14 +138,21 @@ static func _place_choice(state, faction: String, candidates: Array, n: int, cou
 		return _ret(label_prefix, extra_decisions)
 	if _is_interactive(ctx) and valid.size() > 1:
 		var decs: Array = extra_decisions.duplicate(true)
+		var group_id := ("distinct_%s_%d" % [faction, count]) if count > 1 else ""
 		for i in range(count):
-			decs.append({
+			var d := {
 				"type": "pick_area_place",
 				"faction": faction,
 				"areas": valid.duplicate(),
 				"n": n,
 				"prompt": "请选择放置 %d 点影响的区域（%d/%d）" % [n, i + 1, count],
-			})
+			}
+			if group_id != "":
+				d["distinct_group"] = group_id
+			if i == count - 1 and not extra_fields.is_empty():
+				for k in extra_fields.keys():
+					d[k] = extra_fields[k]
+			decs.append(d)
 		return _ret(label_prefix + "（请选择目标区域）", decs)
 	var pool: Array = valid.duplicate()
 	var placed_names: Array = []
@@ -356,6 +363,7 @@ static func home_hebertist_front(state, _params, ctx) -> Dictionary:
 			"areas": districts,
 			"empty_bonus": 2,
 			"pop_on_control": true,
+			"vp_on_control": true,
 			"prompt": "请选择转化对手 1 影响（无对手则 +2）的巴黎区",
 		}])
 	var pick := _pick_best_place_area(state, "hebertist", districts)
@@ -636,6 +644,12 @@ static func early_constituent_closes(state, _params, ctx) -> Dictionary:
 	return _ret("制宪议会闭幕：立宪 +2 民心")
 
 static func early_royal_veto(state, _params, _ctx) -> Dictionary:
+	var rem: Array = state.removed_cards
+	var monarchy_gone: bool = ("mid_republic_declared" in rem) or ("mid_august_tenth" in rem) or not Factions.token_in_play(state, "royalist", "louis16")
+	if monarchy_gone:
+		state.interference = clampi(state.interference + 1, 0, 8)
+		_place_influence(state, "west", "royalist", 1)
+		return _ret("王权已废除，国王否决权失效：改为保王党幕后掣肘（干涉轨 +1，王党西部 +1）")
 	Factions.add_modifier(state, "early_royal_veto", "decree_veto", 1, "royalist", "", "turn")
 	return _ret("国王行使搁置否决权：本回合议会通过的法令将被王室作废（王党获 +2 VP 且干涉 +1）")
 
@@ -851,6 +865,8 @@ static func mid_brissot_war_report(state, _params, ctx) -> Dictionary:
 		"马赛义勇军北上：国力 +1%s" % ("、本波法军 +1" if state.war.get("at_war", false) else ""))
 
 static func mid_provincial_leagues_v3(state, _params, ctx) -> Dictionary:
+	if _is_interactive(ctx):
+		return _place_choice(state, "girondin", Array(state.REGIONS.keys()), 2, 1, ctx, "外省商业自治同盟", [], {"pop_if_regions_ge": 2})
 	var res := _place_choice(state, "girondin", Array(state.REGIONS.keys()), 2, 1, ctx, "外省商业自治同盟")
 	if AreaControl.controlled_regions(state, "girondin").size() >= 2:
 		_add_pop(state, "girondin", 1)
@@ -861,8 +877,9 @@ static func mid_republic_declared(state, _params, _ctx) -> Dictionary:
 	Factions.add_modifier(state, "mid_republic_declared", "debate", -1, "royalist", "")
 	_add_pop(state, "jacobin", 1)
 	state.home_evolved["jacobin"] = true
+	state.home_evolved["royalist"] = true
 	var g: int = state.award_milestone_vp("jacobin", 1)
-	return _ret("共和国宣告：王党永久辩论 -1；雅各宾 +1 民心、+%d VP、本命进化为【救国委员会特派员】" % g)
+	return _ret("共和国宣告：废除王权（王党本命强制进化、永久辩论 -1）；雅各宾 +1 民心、+%d VP、本命进化为【救国委员会特派员】" % g)
 
 static func mid_louis_trial(state, _params, _ctx) -> Dictionary:
 	var yes := 0
@@ -913,7 +930,8 @@ static func mid_august_tenth(state, _params, _ctx) -> Dictionary:
 	_place_influence(state, "paris_tuileries", "hebertist", 2)
 	Factions.add_modifier(state, "mid_august_tenth", "paris_majority_bonus", 1, "", "")
 	state.home_evolved["hebertist"] = true
-	return _ret("八月十日起义：王宫区清除保王/立宪 %d 点，埃贝尔王宫区 +2、本命进化，本局巴黎多数奖永久 +1" % n)
+	state.home_evolved["royalist"] = true
+	return _ret("八月十日起义：王宫区清除保王/立宪 %d 点，王室职权中止（王党本命进化），埃贝尔王宫区 +2、本命进化，本局巴黎多数奖永久 +1" % n)
 
 static func mid_price_cap_v3(state, _params, _ctx) -> Dictionary:
 	_add_pop(state, "hebertist", 2)

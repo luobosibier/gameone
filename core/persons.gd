@@ -69,10 +69,10 @@ static func use(state, faction: String, token_id: String, _rng = null, interacti
 			if interactive:
 				return {
 					"ok": true,
-					"log": "立宪派发动【拉法耶特】国民自卫军司令（请选定两处巴黎区各 +1）",
+					"log": "立宪派发动【拉法耶特】国民自卫军司令（请选定两处不同巴黎区各 +1）",
 					"decisions": [
-						{"type": "pick_area_place", "faction": faction, "areas": districts, "n": 1, "prompt": "【拉法耶特】请选择第 1 个 +1 影响的巴黎区"},
-						{"type": "pick_area_place", "faction": faction, "areas": districts, "n": 1, "prompt": "【拉法耶特】请选择第 2 个 +1 影响的巴黎区"},
+						{"type": "pick_area_place", "faction": faction, "areas": districts.duplicate(), "n": 1, "distinct_group": "la_fayette", "prompt": "【拉法耶特】请选择第 1 个 +1 影响的巴黎区"},
+						{"type": "pick_area_place", "faction": faction, "areas": districts.duplicate(), "n": 1, "distinct_group": "la_fayette", "prompt": "【拉法耶特】请选择第 2 个 +1 影响的巴黎区（不可重复）"},
 					],
 				}
 			var d1 := CardEffects._pick_best_place_area(state, faction, districts)

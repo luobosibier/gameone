@@ -5,6 +5,7 @@ const RELIEF := preload("res://assets/maps/relief.jpg")
 const PICTURES := {
 	"louis":[preload("res://assets/portraits/louis.jpg"), "路易十六"],
 	"lafayette":[preload("res://assets/portraits/lafayette.png"), "拉法耶特"],
+	"brissot":[preload("res://assets/portraits/brissot.jpg"), "雅克-皮埃尔·布里索"],
 	"robes":[preload("res://assets/portraits/robes.jpg"), "罗伯斯庇尔"],
 	"hebert":[preload("res://assets/portraits/hebert.jpg"), "雅克-勒内·埃贝尔"],
 	"bast":[preload("res://assets/chronicle/bast.jpg"), "攻占巴士底狱　·　1789"],

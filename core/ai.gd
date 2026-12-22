@@ -280,6 +280,8 @@ static func _pick_debater(ses, faction: String, opts: Array) -> int:
 	var best := 0
 	var best_elo := -1
 	for i in range(opts.size()):
+		if str(opts[i].get("type", "")) == "back":
+			continue
 		var pid := str(opts[i].get("value", {}).get("token", ""))
 		var elo := Factions.token_eloquence(faction, pid)
 		if elo > best_elo:

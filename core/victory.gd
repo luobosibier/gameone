@@ -15,7 +15,7 @@ static func instant_winner(state) -> Dictionary:
 		return {"winner": state.defense_leader, "reason": "savior_of_fatherland"}
 	return {"winner": "", "reason": ""}
 
-## v3.0 阶段记分后检查：累计 ≥28 VP 且领先第二名 ≥4 VP 立即达成【声望压倒】
+## v3.0 阶段记分后检查：累计 ≥34 VP 且领先第二名 ≥6 VP 立即达成【声望压倒】
 static func prestige_landslide_winner(state) -> Dictionary:
 	if state.scoring_mode != "v2":
 		return {"winner": "", "reason": ""}

@@ -71,6 +71,7 @@ var _hand_box: VBoxContainer
 var _log_label: RichTextLabel
 var _tabs: TabContainer
 var _vp_value_labels: Dictionary = {}
+var _pop_value_labels: Dictionary = {}
 var _overlay: PanelContainer
 var _overlay_center: CenterContainer
 var _ai_timer: Timer
@@ -109,7 +110,9 @@ func _setup_font() -> void:
 # 布局
 # =====================================================================
 const Settings := preload("res://scenes/settings.gd")
+const Encyclopedia := preload("res://scenes/encyclopedia.gd")
 var _settings := Settings.new()
+var _encyclopedia := Encyclopedia.new()
 var _chronicle := preload("res://scenes/chronicle_popup.gd").new()
 var show_chronicle := DisplayServer.get_name() != "headless"
 var _hud := Control.new()
@@ -144,37 +147,60 @@ func _build_ui() -> void:
 	_net.reconnecting.connect(_reconnecting)
 	add_child(_settings)
 	_settings.home_requested.connect(_show_start_overlay)
+	add_child(_encyclopedia)
 	add_child(_chronicle)
 	_chronicle.confirmed.connect(_next_chronicle)
+	_chronicle.encyclopedia_requested.connect(_open_encyclopedia)
 	_hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_hud)
 	var top := _panel(PANEL)
 	top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
-	top.offset_bottom = 62
+	top.offset_bottom = 66
 	_hud.add_child(top)
 	var line := HBoxContainer.new()
-	line.add_theme_constant_override("separation", 16)
+	line.add_theme_constant_override("separation", 12)
 	top.add_child(line)
 	_top_left = HBoxContainer.new()
-	_top_left.add_theme_constant_override("separation", 16)
+	_top_left.add_theme_constant_override("separation", 14)
 	_top_left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	line.add_child(_top_left)
 	line.add_child(VSeparator.new())
-	line.add_child(_label("实时 VP", 14, GOLD))
+	var stat_head := Button.new()
+	stat_head.text = "VP · ♥民心"
+	stat_head.flat = true
+	stat_head.tooltip_text = "点击查看【民心】与【声望 VP】百科说明\n民心用于：辩论落后自动重掷、非王党资敌代价、立宪阶段计分与第 6 回合 1:1 折算 VP"
+	stat_head.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	stat_head.add_theme_font_size_override("font_size", 13)
+	stat_head.add_theme_color_override("font_color", GOLD)
+	stat_head.pressed.connect(_open_encyclopedia.bind("concept_popularity"))
+	line.add_child(stat_head)
 	for faction in FACTION_ORDER:
 		var cell := VBoxContainer.new()
-		cell.custom_minimum_size.x = 73
+		cell.custom_minimum_size.x = 84
 		cell.add_theme_constant_override("separation", 0)
-		var faction_name := _label(FACTION_NAMES[faction], 14, FACTION_COLORS[faction].lightened(0.26))
+		var faction_name := _label(FACTION_NAMES[faction], 13, FACTION_COLORS[faction].lightened(0.28))
 		faction_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		cell.add_child(faction_name)
-		var value := _label("—", 18, TEXT)
+		var vals := HBoxContainer.new()
+		vals.alignment = BoxContainer.ALIGNMENT_CENTER
+		vals.add_theme_constant_override("separation", 5)
+		var value := _label("—", 16, TEXT)
 		value.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		cell.add_child(value)
+		vals.add_child(value)
+		var pop_val := _label("♥—", 12, Color("#f2a4ac"))
+		pop_val.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		vals.add_child(pop_val)
+		cell.add_child(vals)
 		line.add_child(cell)
 		_vp_value_labels[faction] = value
+		_pop_value_labels[faction] = pop_val
 	line.add_child(VSeparator.new())
+	var wiki_btn := Button.new()
+	wiki_btn.text = "  革命百科  "
+	wiki_btn.tooltip_text = "打开文明 6 风格游戏内百科：查询人物、历史事件、科学家与规则术语"
+	wiki_btn.pressed.connect(_open_encyclopedia.bind(""))
+	line.add_child(wiki_btn)
 	var settings_btn := Button.new()
 	settings_btn.text = "  设置  Esc  "
 	settings_btn.pressed.connect(_settings.toggle)
@@ -212,7 +238,7 @@ func _build_ui() -> void:
 	_drawer.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
 	_drawer.offset_left = -525
 	_drawer.offset_right = 0
-	_drawer.offset_top = 62
+	_drawer.offset_top = 66
 	_drawer.offset_bottom = -64
 	_drawer.hide()
 	_hud.add_child(_drawer)
@@ -461,6 +487,7 @@ func _show_start_overlay() -> void:
 	_ai_timer.stop()
 	_ai_busy = false
 	_chronicle.dismiss()
+	_encyclopedia.close_panel()
 	_settings.in_game = false
 	_slots.clear()
 	_selectors.clear()
@@ -751,6 +778,7 @@ func _start_game(slots: Dictionary = {}) -> void:
 	_ai_busy = false
 	_chronicle.hide()
 	_chronicle.reset_position()
+	_encyclopedia.close_panel()
 	session = Session.new()
 	session.chronicle.enabled = show_chronicle
 	var seed_value := int(Time.get_unix_time_from_system()) % 1000000
@@ -996,9 +1024,20 @@ func _refresh_vp() -> void:
 		return
 	for faction in FACTION_ORDER:
 		var value_label: Label = _vp_value_labels.get(faction)
-		if value_label == null:
-			continue
-		value_label.text = str(session.state.get_vp(faction))
+		var vp_val: int = session.state.get_vp(faction)
+		var pop_val: int = session.state.get_popularity(faction)
+		var pop_cap: int = Factions.popularity_cap(session.state, faction)
+		var tip := "%s：累计 %d VP ｜ 民心 %d/%d\n民心作用：①辩论落后自动耗 1 重掷 ②非王党资敌耗 1 ③立宪≥2 阶段计分+3 VP ④第 6 回合 1:1 计入 VP" % [
+			FACTION_NAMES[faction], vp_val, pop_val, pop_cap
+		]
+		if value_label != null:
+			value_label.text = str(vp_val)
+			value_label.tooltip_text = tip
+		var pop_label: Label = _pop_value_labels.get(faction)
+		if pop_label != null:
+			pop_label.text = "♥%d" % pop_val
+			pop_label.add_theme_color_override("font_color", Color("#f2a4ac") if pop_val >= 2 else (Color("#d48a72") if pop_val == 1 else DIM))
+			pop_label.tooltip_text = tip
 
 func _refresh_situation() -> void:
 	for c in _situation_box.get_children():
@@ -1050,12 +1089,12 @@ func _refresh_situation() -> void:
 		bar.add_child(seg)
 
 	_situation_box.add_child(HSeparator.new())
-	_situation_box.add_child(_label("人物算子", 16, GOLD))
+	_situation_box.add_child(_label("人物算子（点击人名查百科）", 16, GOLD))
 	for f in st.FACTION_IDS:
 		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 8)
+		row.add_theme_constant_override("separation", 6)
 		var nl := _label(str(st.FACTION_NAMES.get(f, f)), 11, FACTION_COLORS[f].lightened(0.35))
-		nl.custom_minimum_size = Vector2(64, 0)
+		nl.custom_minimum_size = Vector2(58, 0)
 		row.add_child(nl)
 		for pid in st.FACTION_PERSONS.get(f, []):
 			var info: Dictionary = Factions.token_info(f, str(pid))
@@ -1064,17 +1103,29 @@ func _refresh_situation() -> void:
 				status = "（离场）"
 			elif Factions.token_flipped(st, f, str(pid)):
 				status = "（已用）"
-			var t := _label("%s·辩%d%s" % [str(info.get("name", pid)), int(info.get("eloquence", 0)), status], 10, TEXT if status == "" else DIM)
-			row.add_child(t)
+			var tb := Button.new()
+			tb.flat = true
+			tb.text = "%s·辩%d%s" % [str(info.get("name", pid)), int(info.get("eloquence", 0)), status]
+			tb.tooltip_text = "%s\n（点击打开革命百科）" % str(info.get("ability", ""))
+			tb.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+			tb.add_theme_font_size_override("font_size", 11)
+			tb.add_theme_color_override("font_color", TEXT if status == "" else DIM)
+			tb.add_theme_color_override("font_hover_color", GOLD)
+			tb.pressed.connect(_open_encyclopedia.bind(str(pid)))
+			row.add_child(tb)
 		_situation_box.add_child(row)
 
 	_situation_box.add_child(HSeparator.new())
-	_situation_box.add_child(_label("科学院（双学者槽）", 16, GOLD))
+	_situation_box.add_child(_label("科学院 · 双学者槽（点击学者查百科）", 16, GOLD))
 	for f in st.FACTION_IDS:
 		var slist: Array = Academy.scholars_of(st, f)
 		if slist.is_empty():
 			continue
-		var items: Array = []
+		var srow := HBoxContainer.new()
+		srow.add_theme_constant_override("separation", 6)
+		var flab := _label(str(st.FACTION_NAMES.get(f, f)) + "：", 11, FACTION_COLORS[f].lightened(0.35))
+		flab.custom_minimum_size = Vector2(58, 0)
+		srow.add_child(flab)
 		for sid_raw in slist:
 			var sid := str(sid_raw)
 			var track: int = ScholarData.track_length(sid)
@@ -1084,20 +1135,49 @@ func _refresh_situation() -> void:
 				tag = " ✅"
 			elif sid in st.scholar_exile:
 				tag = " (流亡)"
-			items.append("%s %d/%d%s" % [ScholarData.name_of(sid), prog, track, tag])
-		_situation_box.add_child(_label("%s：%s" % [str(st.FACTION_NAMES.get(f, f)), " ｜ ".join(items)], 10, TEXT))
+			var sb_btn := Button.new()
+			sb_btn.flat = true
+			sb_btn.text = "%s %d/%d%s" % [ScholarData.name_of(sid), prog, track, tag]
+			sb_btn.tooltip_text = "点击查看【%s】百科与研究成果" % ScholarData.name_of(sid)
+			sb_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+			sb_btn.add_theme_font_size_override("font_size", 11)
+			sb_btn.add_theme_color_override("font_color", TEXT)
+			sb_btn.add_theme_color_override("font_hover_color", GOLD)
+			sb_btn.pressed.connect(_open_encyclopedia.bind(sid))
+			srow.add_child(sb_btn)
+		_situation_box.add_child(srow)
 	if not st.scholar_display.is_empty():
-		var names := []
+		var drow := HBoxContainer.new()
+		drow.add_theme_constant_override("separation", 4)
+		drow.add_child(_label("待延揽（2 AP）：", 11, DIM))
 		for sid in st.scholar_display:
-			names.append(ScholarData.name_of(str(sid)))
-		_situation_box.add_child(_label("待延揽（2 AP）：" + "、".join(names), 10, DIM))
+			var db := Button.new()
+			db.flat = true
+			db.text = ScholarData.name_of(str(sid))
+			db.tooltip_text = "点击查看【%s】百科" % ScholarData.name_of(str(sid))
+			db.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+			db.add_theme_font_size_override("font_size", 11)
+			db.add_theme_color_override("font_color", DIM)
+			db.add_theme_color_override("font_hover_color", GOLD)
+			db.pressed.connect(_open_encyclopedia.bind(str(sid)))
+			drow.add_child(db)
+		_situation_box.add_child(drow)
 
 	if not st.active_decrees.is_empty():
 		_situation_box.add_child(HSeparator.new())
-		_situation_box.add_child(_label("生效法令", 16, GOLD))
+		_situation_box.add_child(_label("生效法令（点击查百科）", 16, GOLD))
 		var all: Dictionary = CardData.all_cards()
 		for cid in st.active_decrees:
-			_situation_box.add_child(_label("· " + str(all.get(str(cid), {}).get("name", cid)), 10, TEXT))
+			var dec_b := Button.new()
+			dec_b.flat = true
+			dec_b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			dec_b.text = "· " + str(all.get(str(cid), {}).get("name", cid))
+			dec_b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+			dec_b.add_theme_font_size_override("font_size", 11)
+			dec_b.add_theme_color_override("font_color", TEXT)
+			dec_b.add_theme_color_override("font_hover_color", GOLD)
+			dec_b.pressed.connect(_open_encyclopedia.bind(str(cid)))
+			_situation_box.add_child(dec_b)
 
 func _refresh_hand() -> void:
 	if _hand_box == null or session == null:
@@ -1150,6 +1230,7 @@ func _append_hand(faction: String, playable := true) -> void:
 		var owner_f := str(card.get("faction", ""))
 		var fname := str(session.state.FACTION_NAMES.get(owner_f, "中立"))
 		cv.setup(card, idx, FACTION_COLORS.get(owner_f, Color(0.5, 0.5, 0.55)), fname)
+		cv.encyclopedia_requested.connect(_open_encyclopedia)
 		if playable:
 			cv.card_pressed.connect(_on_card_pressed)
 		_hand_box.add_child(cv)
@@ -1264,6 +1345,7 @@ func _render_hand_as_cards(p: Dictionary) -> void:
 		var fname := str(session.state.FACTION_NAMES.get(str(card.get("faction", "")), "中立"))
 		cv.setup(card, idx, FACTION_COLORS.get(str(card.get("faction", "")), Color(0.5, 0.5, 0.55)), fname)
 		cv.card_pressed.connect(_on_card_pressed)
+		cv.encyclopedia_requested.connect(_open_encyclopedia)
 		_content_box.add_child(cv)
 		idx += 1
 	# PASS 按钮
@@ -1274,14 +1356,33 @@ func _render_hand_as_cards(p: Dictionary) -> void:
 	_content_box.add_child(pass_btn)
 
 func _render_options(p: Dictionary) -> void:
+	var kind := str(p.get("kind", ""))
 	var opts: Array = p.get("options", [])
-	var filtered: Array = []
+	var cur_cid := str(p.get("card", session._cur_card if session != null else ""))
+	if kind == "pick_use" and cur_cid != "":
+		var cur_wiki := Button.new()
+		cur_wiki.text = "查看此卡百科与历史背景 →"
+		cur_wiki.flat = true
+		cur_wiki.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		cur_wiki.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		cur_wiki.add_theme_font_size_override("font_size", 12)
+		cur_wiki.add_theme_color_override("font_color", GOLD)
+		cur_wiki.pressed.connect(_open_encyclopedia.bind(cur_cid))
+		_content_box.add_child(cur_wiki)
+
+	var local_items: Array = []
+	var global_items: Array = []
 	for i in range(opts.size()):
 		var o: Dictionary = opts[i]
 		var area := str(o.get("area", ""))
-		if _selected_area != "" and area != "" and area != _selected_area:
-			continue
-		filtered.append({"idx": i, "opt": o})
+		if _selected_area != "":
+			if area == _selected_area:
+				local_items.append({"idx": i, "opt": o})
+			elif area == "":
+				global_items.append({"idx": i, "opt": o})
+		else:
+			local_items.append({"idx": i, "opt": o})
+
 	if _selected_area != "":
 		var bar := HBoxContainer.new()
 		var info := _label("已筛选地区：%s" % _area_name(_selected_area), 11, GOLD)
@@ -1292,24 +1393,69 @@ func _render_options(p: Dictionary) -> void:
 		clear.pressed.connect(_clear_filter)
 		bar.add_child(clear)
 		_content_box.add_child(bar)
-	elif p.get("kind", "") in ["action", "debate", "choose_target"]:
+	elif kind in ["action", "debate", "choose_target"]:
 		_content_box.add_child(_label("提示：点击地图上的地区，可只看该地区能做的动作", 12, DIM))
 
-	if filtered.is_empty():
+	if local_items.is_empty() and global_items.is_empty():
 		_content_box.add_child(_label("该地区没有可执行的动作（点击地图其他地区或清除筛选）", 13, DIM))
 		return
 
-	for item in filtered:
-		var o: Dictionary = item["opt"]
-		var b := Button.new()
-		b.text = str(o.get("label", "?"))
-		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		b.custom_minimum_size = Vector2(0, 40)
-		b.add_theme_font_size_override("font_size", 14)
-		b.set_meta("opt_index", int(item["idx"]))
-		b.pressed.connect(_on_option_pressed.bind(int(item["idx"])))
+	if _selected_area != "" and local_items.is_empty():
+		_content_box.add_child(_label("（%s 当前无可执行的局部动作）" % _area_name(_selected_area), 12, DIM))
+	for item in local_items:
+		_add_option_row(item)
+	if _selected_area != "" and not global_items.is_empty():
+		_content_box.add_child(_label("── 全局能力与通用选项（不按所选地区生效）──", 11, GOLD))
+		for item in global_items:
+			_add_option_row(item)
+
+func _option_wiki_id(o: Dictionary) -> String:
+	var cid := str(o.get("card", ""))
+	if cid != "":
+		return cid
+	var v: Dictionary = o.get("value", {})
+	if v.has("ability"):
+		return str(v.get("ability", ""))
+	if v.has("token"):
+		return str(v.get("token", ""))
+	if v.has("faction_skill"):
+		return str(v.get("faction_skill", ""))
+	var act: Dictionary = v.get("action", {})
+	if act.has("scholar"):
+		return str(act.get("scholar", ""))
+	return ""
+
+func _add_option_row(item: Dictionary) -> void:
+	var o: Dictionary = item["opt"]
+	var b := Button.new()
+	b.text = str(o.get("label", "?"))
+	b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.custom_minimum_size = Vector2(0, 40)
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b.add_theme_font_size_override("font_size", 14)
+	b.set_meta("opt_index", int(item["idx"]))
+	b.pressed.connect(_on_option_pressed.bind(int(item["idx"])))
+	var wid := _option_wiki_id(o)
+	if wid != "" and _encyclopedia.has_entry(wid):
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 4)
+		row.add_child(b)
+		var wb := Button.new()
+		wb.text = "百科"
+		wb.custom_minimum_size = Vector2(46, 40)
+		wb.tooltip_text = "查看该条目的革命百科详情"
+		wb.add_theme_font_size_override("font_size", 12)
+		wb.add_theme_color_override("font_color", GOLD)
+		wb.pressed.connect(_open_encyclopedia.bind(wid))
+		row.add_child(wb)
+		_content_box.add_child(row)
+	else:
 		_content_box.add_child(b)
+
+func _open_encyclopedia(entry_id := "") -> void:
+	if _encyclopedia != null:
+		_encyclopedia.open_entry(entry_id)
 
 func _area_name(area_id: String) -> String:
 	var st = session.state

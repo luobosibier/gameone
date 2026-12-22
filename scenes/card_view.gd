@@ -2,6 +2,7 @@ extends PanelContainer
 ## 单张手牌卡面（v3.0 支持双面进化【本命卡】金边徽标与 ★唯一历史事件标识）。
 
 signal card_pressed(index: int)
+signal encyclopedia_requested(card_id: String)
 
 var card_index := 0
 var card_data: Dictionary = {}
@@ -62,16 +63,34 @@ func setup(p_card: Dictionary, p_index: int, faction_color: Color, faction_name:
 	text_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	vbox.add_child(text_label)
 
+	var foot_row := HBoxContainer.new()
+	foot_row.add_theme_constant_override("separation", 6)
+	vbox.add_child(foot_row)
+
 	var footer := Label.new()
 	var badge := ""
 	if is_home:
-		badge = " ｜ 👑本命卡（后期形态·每回合回手）" if is_evolved else " ｜ 👑本命卡（早期形态·每回合回手）"
+		badge = " ｜ 👑本命卡（后期·回手）" if is_evolved else " ｜ 👑本命卡（早期·回手）"
 	elif is_once:
-		badge = " ｜ ★唯一历史事件（触发后移出）"
+		badge = " ｜ ★唯一事件（触发移出）"
 	footer.text = "归属：%s%s" % [faction_name, badge]
+	footer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	footer.clip_text = true
 	footer.add_theme_font_size_override("font_size", 11)
 	footer.add_theme_color_override("font_color", faction_color.lightened(0.35))
-	vbox.add_child(footer)
+	foot_row.add_child(footer)
+
+	var wiki_btn := Button.new()
+	wiki_btn.text = "百科"
+	wiki_btn.flat = true
+	wiki_btn.custom_minimum_size = Vector2(36, 20)
+	wiki_btn.tooltip_text = "在革命百科中查看此卡历史背景与关联词条"
+	wiki_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	wiki_btn.add_theme_font_size_override("font_size", 11)
+	wiki_btn.add_theme_color_override("font_color", Color(0.86, 0.72, 0.36))
+	wiki_btn.add_theme_color_override("font_hover_color", Color(1.0, 0.94, 0.70))
+	wiki_btn.pressed.connect(func(): encyclopedia_requested.emit(str(card_data.get("id", ""))))
+	foot_row.add_child(wiki_btn)
 
 	mouse_entered.connect(_on_hover.bind(true))
 	mouse_exited.connect(_on_hover.bind(false))

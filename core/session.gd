@@ -200,8 +200,7 @@ func _step_b() -> void:
 	DeckManager.refresh_home_cards(state)
 	if state.round == 4 and not prev_evolved:
 		_add_log("时代剧变：五派【本命卡】全面翻面进化为后期形态！", "")
-	for f in state.FACTION_IDS:
-		DeckManager.draw_up(state, f, rng)
+	DeckManager.draw_up_all(state, rng)
 	_enforce_hand_limits()
 	state.phase = "C"
 	_begin_action_phase()
@@ -281,7 +280,9 @@ func _step_c_use() -> void:
 					"value": {"use": CardUse.PLOT_RESEARCH, "scholar": sid},
 					"type": "use_plot_research",
 				})
+	opts.append({"label": "← 返回重选手牌", "value": {"back": true}, "type": "back"})
 	_set_pending("pick_use", _cur, "%s：如何打出【%s】？" % [_fname(_cur), str(card.get("name", _cur_card))], opts, str(card.get("text", "")))
+	pending["card"] = _cur_card
 
 func _step_c_action() -> void:
 	if _cur_ap <= 0:
@@ -389,25 +390,27 @@ func _end_action_phase() -> void:
 
 func _step_d_seats() -> void:
 	_seats = Parliament.allocate_seats(state)
-	var new_ruling: String = Parliament.ruling_faction(state, _seats)
-	state.ruling = new_ruling
-	if state.war.get("at_war", false):
-		state.defense_leader = new_ruling
 	Factions.reset_debated(state)
 	var parts := []
 	for f in state.FACTION_IDS:
 		parts.append("%s %d票" % [_fname(f), int(_seats.get(f, 0))])
-	_add_log("国民议会票池：%s ｜ 当权派：%s" % [" / ".join(parts), _fname(new_ruling)], "")
 
 	if Parliament.should_run_thermidor(state):
+		_add_log("国民议会票池：%s ｜ 现任当权派：%s" % [" / ".join(parts), _fname(state.ruling)], "")
 		_thermidor_queue = []
 		_thermidor_votes = {}
 		for f in state.FACTION_IDS:
 			if f != state.ruling:
 				_thermidor_queue.append(f)
-		_add_log("⚠ 恐怖轨已达 %d/5！热月九日危机爆发，议会全体非当权派发起【热月政变表决】！" % state.terror, "")
+		_add_log("⚠ 恐怖轨已达 %d/5！热月九日危机爆发，议会全体非当权派向现任当权派【%s】发起【热月政变表决】！" % [state.terror, _fname(state.ruling)], "")
 		_step = "D_THERMIDOR"
 		return
+
+	var new_ruling: String = Parliament.ruling_faction(state, _seats)
+	state.ruling = new_ruling
+	if state.war.get("at_war", false):
+		state.defense_leader = new_ruling
+	_add_log("国民议会票池：%s ｜ 当权派：%s" % [" / ".join(parts), _fname(new_ruling)], "")
 
 	_debate_queue = Parliament.challenge_order(state, _seats)
 	_debate_idx = 0
@@ -427,9 +430,9 @@ func _step_d_thermidor() -> void:
 	_cur = str(_thermidor_queue[0])
 	var w: int = int(_seats.get(_cur, 0)) * (2 if _cur == "constitutionalist" else 1)
 	var plain_note := "（立宪平原派票效翻倍！）" if _cur == "constitutionalist" else ""
-	_set_pending("thermidor_vote", _cur, "%s：热月九日政变表决！是否联合推翻当权派【%s】？" % [_fname(_cur), _fname(state.ruling)], [
-		{"label": "赞成推翻独裁者（投入 %d 票%s，成功则倒戈派 +2 VP）" % [w, plain_note], "value": {"yes": true}, "type": "yes"},
-		{"label": "反对政变（维持 %s 执政）" % _fname(state.ruling), "value": {"yes": false}, "type": "no"},
+	_set_pending("thermidor_vote", _cur, "%s：热月九日政变表决！是否联合推翻现任当权派【%s】？" % [_fname(_cur), _fname(state.ruling)], [
+		{"label": "赞成推翻独裁者（投入 %d 票%s；成功则当权派 -3 VP/-1 民心且首将退场，倒戈派各 +1 VP）" % [w, plain_note], "value": {"yes": true}, "type": "yes"},
+		{"label": "反对政变（维持 %s 执政；弹劾失败则当权派 +2 VP）" % _fname(state.ruling), "value": {"yes": false}, "type": "no"},
 	], "当前当权派【%s】执政票：%d 票 ｜ 恐怖轨：%d/5" % [_fname(state.ruling), int(_seats.get(state.ruling, 0)), state.terror])
 
 func _step_d_debate() -> void:
@@ -470,6 +473,7 @@ func _step_d_pick_debater() -> void:
 			"value": {"token": str(pid)},
 			"type": "pick_debater",
 		})
+	opts.append({"label": "← 返回重选辩论目标", "value": {"back": true}, "type": "back"})
 	_set_pending("pick_debater", challenger, "%s：选择登台主辩的历史人物" % _fname(challenger), opts)
 
 func _step_d_refuse() -> void:
@@ -648,8 +652,13 @@ func _step_e_support() -> void:
 			"value": {"no_resistance": true},
 			"type": "no_resistance",
 		})
-	_set_pending("war_support", _cur, "%s：第 %d 波决战（当前国力 %d vs 联军基础 %d），是否投入手牌？" % [
-		_fname(_cur), wave_idx + 1, War.national_strength(state, _supports), War.wave_strength(state, wave_idx)
+	var eff_enemy := War.wave_strength(state, wave_idx)
+	var escal_note := ""
+	if int(state.war.get("current_wave", 0)) >= 2:
+		eff_enemy += 5
+		escal_note = "（含联军决战合围 +5）"
+	_set_pending("war_support", _cur, "%s：第 %d 波决战（当前国力 %d vs 联军基础 %d%s），是否投入手牌？" % [
+		_fname(_cur), wave_idx + 1, War.national_strength(state, _supports), eff_enemy, escal_note
 	], opts)
 
 func _step_e_restoration() -> void:
@@ -747,7 +756,11 @@ func _apply(p: Dictionary, opt: Dictionary) -> void:
 				_step = "C_USE"
 
 		"pick_use":
-			_play_card(int(v.get("use", CardUse.AP)), str(v.get("scholar", "")))
+			if v.has("back"):
+				_cur_card = ""
+				_step = "C_PICK"
+			else:
+				_play_card(int(v.get("use", CardUse.AP)), str(v.get("scholar", "")))
 
 		"action":
 			_do_action(v)
@@ -769,8 +782,12 @@ func _apply(p: Dictionary, opt: Dictionary) -> void:
 				_step = "D_PICK_DEBATER"
 
 		"pick_debater":
-			_cur_debate["c_token"] = str(v.get("token", ""))
-			_step = "D_REFUSE"
+			if v.has("back"):
+				_cur_debate = {}
+				_step = "D_DEBATE"
+			else:
+				_cur_debate["c_token"] = str(v.get("token", ""))
+				_step = "D_REFUSE"
 
 		"refuse":
 			var challenger := str(_cur_debate.get("challenger", ""))
@@ -791,7 +808,7 @@ func _apply(p: Dictionary, opt: Dictionary) -> void:
 				if res.get("ok", false):
 					var w := str(res.get("winner", ""))
 					chronicle.describe("%s %d 对 %s %d　%s" % [_fname(challenger), res.get("c_total",0), _fname(defender), res.get("d_total",0), _fname(w) + "胜" if w != "" else "平局"])
-					var vp_note := ("，立宪获 +%d VP" % int(res.get("vp_gained", 0))) if int(res.get("vp_gained", 0)) > 0 else ""
+					var vp_note := ("，%s获 +%d VP" % [_fname(w), int(res.get("vp_gained", 0))]) if int(res.get("vp_gained", 0)) > 0 else ""
 					_add_log("议会辩论 %s vs %s @%s：%d vs %d → %s%s" % [
 						_fname(challenger), _fname(defender), _aname(area),
 						int(res.get("c_total", 0)), int(res.get("d_total", 0)),
@@ -995,7 +1012,18 @@ func _resolve_target_choice(v: Dictionary) -> void:
 			var area := str(v.get("target_area", ""))
 			var n := int(req.get("n", 1))
 			CardEffects._place_influence(state, area, actor, n)
-			_add_log("→ %s 选择在 %s +%d 影响" % [_fname(actor), _aname(area), n], actor)
+			var dg := str(req.get("distinct_group", ""))
+			if dg != "":
+				for qitem in _target_queue:
+					if str(qitem.get("distinct_group", "")) == dg:
+						var arr: Array = (qitem.get("areas", []) as Array).duplicate()
+						arr.erase(area)
+						qitem["areas"] = arr
+			var extra_pop_txt := ""
+			if req.has("pop_if_regions_ge") and AreaControl.controlled_regions(state, actor).size() >= int(req.get("pop_if_regions_ge", 99)):
+				CardEffects._add_pop(state, actor, 1)
+				extra_pop_txt = "，控外省达标 +1 民心"
+			_add_log("→ %s 选择在 %s +%d 影响%s" % [_fname(actor), _aname(area), n, extra_pop_txt], actor)
 		"pick_area_shield":
 			var area2 := str(v.get("target_area", ""))
 			var n2 := int(req.get("n", 1))
@@ -1015,6 +1043,8 @@ func _resolve_target_choice(v: Dictionary) -> void:
 			CardEffects._place_influence(state, area4, actor, empty_n if hit.is_empty() else place_n)
 			if bool(req.get("pop_on_control", false)) and AreaControl.control_of(state, area4) == actor:
 				CardEffects._add_pop(state, actor, 1)
+				if bool(req.get("vp_on_control", false)):
+					state.award_milestone_vp(actor, 1)
 			_add_log("→ %s 在 %s 完成街头动员" % [_fname(actor), _aname(area4)], actor)
 		"pick_area_journee":
 			var area5 := str(v.get("target_area", ""))

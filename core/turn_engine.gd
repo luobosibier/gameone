@@ -75,8 +75,7 @@ static func run_B(state, rng, auto := true) -> Dictionary:
 	elif state.round == 5:
 		DeckManager.inject_era(state, CardData.ERA_LATE, rng)
 	DeckManager.refresh_home_cards(state)
-	for f in state.FACTION_IDS:
-		DeckManager.draw_up(state, f, rng)
+	DeckManager.draw_up_all(state, rng)
 	_enforce_hand_limits(state, rng, auto)
 	return {"phase": "B", "ok": true}
 

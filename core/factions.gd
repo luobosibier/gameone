@@ -6,29 +6,29 @@ extends RefCounted
 # 人物元数据（name/eloquence/ability）。ability 为文本登记，效果函数在后续阶段接入。
 const TOKEN_INFO := {
 	"royalist": {
-		"louis16": {"name": "路易十六", "eloquence": 2, "ability": "御断：取消一张针对王党的事件效果（该卡仍弃置）；此后移除"},
+		"louis16": {"name": "路易十六", "eloquence": 2, "ability": "御断：本回合获王室法令否决权、干涉 +1、指定对手弃 1 牌；随后路易十六退场且王党本命进化"},
 		"marie_antoinette": {"name": "玛丽·安托瓦内特", "eloquence": 3, "ability": "凡尔赛的回声：干涉轨 +2"},
-		"mirabeau": {"name": "米拉波", "eloquence": 4, "ability": "雄狮之辩：本场辩论 +3"},
+		"mirabeau": {"name": "米拉波", "eloquence": 4, "ability": "雄狮之辩：本回合王党辩论 +3"},
 	},
 	"constitutionalist": {
-		"la_fayette": {"name": "拉法耶特", "eloquence": 4, "ability": "国民自卫军司令：巴黎任意两区各 +1"},
-		"bailly": {"name": "巴伊", "eloquence": 3, "ability": "网球场誓言：本回合席位计算再 +3 虚拟席位"},
-		"sieyes": {"name": "西哀士", "eloquence": 3, "ability": "第三等级是什么？：抽 2 保留 1"},
+		"la_fayette": {"name": "拉法耶特", "eloquence": 4, "ability": "国民自卫军司令：选定两处不同巴黎区各 +1"},
+		"bailly": {"name": "巴伊", "eloquence": 3, "ability": "网球场誓言：本回合虚拟议会票 +3"},
+		"sieyes": {"name": "西哀士", "eloquence": 3, "ability": "第三等级是什么？：抽 2 张牌，再自动弃掉手牌首张"},
 	},
 	"girondin": {
-		"brissot": {"name": "布里索", "eloquence": 3, "ability": "战争鼓动：本回合战争判定再 +2；若因此开战，吉伦特 +1 民心"},
+		"brissot": {"name": "布里索", "eloquence": 3, "ability": "战争鼓动：本回合开战阈值 +2；若本回合开战，吉伦特 +1 民心"},
 		"madame_roland": {"name": "罗兰夫人", "eloquence": 4, "ability": "沙龙女主人：抽 2 张牌"},
-		"condorcet": {"name": "孔多塞", "eloquence": 3, "ability": "理性之光：本场辩论平局改胜（挑战者优先）"},
+		"condorcet": {"name": "孔多塞", "eloquence": 3, "ability": "理性之光：本回合辩论 +1 且平局判吉伦特胜（挑战者优先）"},
 	},
 	"jacobin": {
-		"robespierre": {"name": "罗伯斯庇尔", "eloquence": 5, "ability": "被动：战争判定 -2；主动：移除任一对手 2 影响（对方自选位置）"},
-		"danton": {"name": "丹东", "eloquence": 5, "ability": "大胆，再大胆！：本场辩论重掷一次取新值"},
-		"marat": {"name": "马拉", "eloquence": 3, "ability": "人民之友：巴黎任一区 +2"},
+		"robespierre": {"name": "罗伯斯庇尔", "eloquence": 5, "ability": "被动：开战判定 -2；主动：恐怖轨 +1，指定对手全局失去 2 点影响（自动优先移除其边缘/非核心区，非按地图筛选）"},
+		"danton": {"name": "丹东", "eloquence": 5, "ability": "大胆，再大胆！：本回合辩论 +2，落后时可免费重掷一次"},
+		"marat": {"name": "马拉", "eloquence": 3, "ability": "人民之友：选定巴黎任一区 +2"},
 	},
 	"hebertist": {
-		"hebert": {"name": "埃贝尔", "eloquence": 4, "ability": "杜歇老爹的嗓门：本场辩论 +2；若胜，巴黎任一区 +1"},
-		"chaumette": {"name": "肖梅特", "eloquence": 3, "ability": "公社检察官：本局巴黎多数奖再 +1"},
-		"ronsin": {"name": "隆桑", "eloquence": 3, "ability": "无套裤汉指挥官：任一巴黎区移除对手 1 并 +1 己方"},
+		"hebert": {"name": "埃贝尔", "eloquence": 4, "ability": "杜歇老爹的嗓门：本回合辩论 +2；获胜时系统自动在最优巴黎区额外 +1"},
+		"chaumette": {"name": "肖梅特", "eloquence": 3, "ability": "公社检察官：本局埃贝尔巴黎多数奖永久 +1 VP"},
+		"ronsin": {"name": "隆桑", "eloquence": 3, "ability": "无套裤汉指挥官：选定无护盾巴黎区移除对手 1 并 +1 己方"},
 	},
 }
 

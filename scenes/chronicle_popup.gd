@@ -1,6 +1,7 @@
 extends CanvasLayer
 ## 结算结果由 Session 提供，历史故事不参与规则或随机数生成。
 signal confirmed
+signal encyclopedia_requested(entry_id: String)
 const Texts := preload("res://scenes/chronicle_text.gd")
 const Art := preload("res://scenes/chronicle_art.gd")
 const State := preload("res://core/game_state.gd")
@@ -19,6 +20,8 @@ var _effect := RichTextLabel.new()
 var _accent := RegEx.new()
 var _actions := VBoxContainer.new()
 var _accept := Button.new()
+var _wiki_btn := Button.new()
+var _current_entry_id := ""
 var _tip := PanelContainer.new()
 var _serif := SystemFont.new()
 var _dragging := false
@@ -94,6 +97,15 @@ func _ready() -> void:
 	_body.vertical_alignment = VERTICAL_ALIGNMENT_TOP
 	_body.add_theme_constant_override("line_spacing",3)
 	_body.add_theme_font_override("font",_serif)
+	_wiki_btn.text = "百科"
+	_wiki_btn.position = Vector2(WIDTH - 86, 22)
+	_wiki_btn.size = Vector2(62, 26)
+	_wiki_btn.tooltip_text = "在革命百科中查看该条目与相关词条"
+	_wiki_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_wiki_btn.add_theme_font_size_override("font_size", 12)
+	_wiki_btn.add_theme_color_override("font_color", CREAM)
+	_wiki_btn.pressed.connect(func(): encyclopedia_requested.emit(_current_entry_id))
+	_page.add_child(_wiki_btn)
 	_build_actions()
 	_build_tip()
 
@@ -221,8 +233,20 @@ func _set_effects(value: String) -> void:
 
 func present(entry: Dictionary, remaining: int, bell_volume: float) -> void:
 	var id: String = entry.id
+	_current_entry_id = id
 	var story: Array = Texts.STORIES[id]
-	_art.plate = story[0]
+	var plate: String = story[0]
+	var body_text: String = story[2]
+	if id == "thermidor":
+		var actor_plates := {
+			"royalist": "louis", "constitutionalist": "lafayette",
+			"girondin": "brissot", "jacobin": "robes", "hebertist": "hebert",
+		}
+		plate = actor_plates.get(str(entry.actor), "par")
+		if str(entry.actor) != "jacobin" and str(entry.actor) in State.FACTION_IDS:
+			var fname := str(State.FACTION_NAMES[entry.actor])
+			body_text = "历史上的共和二年热月九日，国民公会推翻了罗伯斯庇尔主导的恐怖政府。在本局中，恐怖高压已达临界点，议会各派正向现任当权派【%s】发起倒阁表决——今天的结局将由各派票数决定。" % fname
+	_art.plate = plate
 	_art.queue_redraw()
 	_tip.hide()
 	_hint.text = "悬停查看结算"
@@ -245,7 +269,7 @@ func present(entry: Dictionary, remaining: int, bell_volume: float) -> void:
 	_title.text = story[1] if story[1] != "" else entry.title
 	var kind: String = "" if who == "全国时事" or _title.text == entry.kind else entry.kind + "　·　"
 	_source.text = "第 %d 回合　·　%s%s" % [entry.round,kind,who]
-	_body.text = story[2]
+	_body.text = body_text
 	_body.size.y = _body.get_minimum_size().y
 	var footer_y := TEXT_TOP + maxf(72,_body.size.y)
 	_page.size = Vector2(WIDTH,footer_y + FOOTER)
