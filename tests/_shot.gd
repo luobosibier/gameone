@@ -5,19 +5,20 @@ extends SceneTree
 ## 环境变量：
 ##   SHOT_FACTION=派系id   直接开局并推进到该派系的「行动」决策
 ##   SHOT_MODE=start      只截开局面板
-##   SHOT_TAB=0..4        截图前切换右侧选项卡（0 行动 / 1 局势 / 2 手牌 / 3 日志 / 4 规则）
+##   SHOT_TAB=0..4        截图前打开对应菜单（0 行动 / 1 局势 / 2 手牌 / 3 日志 / 4 规则）
 
 func _initialize() -> void:
 	var packed: PackedScene = load("res://scenes/main.tscn")
 	var ui = packed.instantiate()
+	ui.show_chronicle = false
 	root.add_child(ui)
 
 	var mode := OS.get_environment("SHOT_MODE")
 	if mode == "start":
-		var pl := OS.get_environment("SHOT_PLAYERS")
-		if pl != "":
-			ui._cfg_players = int(pl)
-			ui._show_start_overlay()
+		await process_frame
+		var setup := OS.get_environment("SHOT_SETUP")
+		if setup in ["single","hotseat_hidden"]:
+			ui._open_setup(setup)
 		for i in range(20):
 			await process_frame
 		_save(ui, "user_start")
@@ -57,7 +58,7 @@ func _initialize() -> void:
 
 	var tab := OS.get_environment("SHOT_TAB")
 	if tab != "":
-		ui._tabs.current_tab = int(tab)
+		ui._menu(int(tab))
 
 	for i in range(30):
 		await process_frame

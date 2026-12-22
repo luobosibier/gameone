@@ -1,6 +1,7 @@
 # Godot 4
 .godot/
 .godot_user/
+dist/
 *.import
 
 # Dev screenshots & local scratch

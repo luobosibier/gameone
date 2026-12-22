@@ -29,7 +29,7 @@ const FACTION_COLORS := {
 	"hebertist": Color(0.96, 0.64, 0.14),
 }
 const BG := Color(0.085, 0.092, 0.110)
-const PANEL := Color(0.125, 0.135, 0.158)
+const PANEL := Color("#13212bf7")
 const GOLD := Color(0.86, 0.72, 0.36)
 const TEXT := Color(0.91, 0.92, 0.94)
 const DIM := Color(0.62, 0.65, 0.70)
@@ -45,9 +45,21 @@ var human_player := "0"              # 单人模式下玩家执掌的座位 id
 var revealed_player := ""            # 遮挡模式：当前已交接的座位
 var handoff_active := false
 var handoff_player := ""
-var _cfg_players := 5
-var _cfg_mode := "hotseat_hidden"
-var _cfg_seat := "0"
+const Home := preload("res://scenes/home.gd")
+const EMPTY := 10
+const ADD_PLAYER := 11
+const ADD_AI := 12
+var _home: Control
+var _cfg_mode := "single"
+var _slots := {}
+var _selectors := {}
+var _start_button: Button
+var _net := preload("res://net/client.gd").new()
+var _address: LineEdit
+var _nickname: LineEdit
+var _join_button: Button
+var _online_status: Label
+var _roster: Label
 
 var _board = null
 var _top_left: HBoxContainer
@@ -96,114 +108,128 @@ func _setup_font() -> void:
 # =====================================================================
 # 布局
 # =====================================================================
+const Settings := preload("res://scenes/settings.gd")
+var _settings := Settings.new()
+var _chronicle := preload("res://scenes/chronicle_popup.gd").new()
+var show_chronicle := DisplayServer.get_name() != "headless"
+var _hud := Control.new()
+var _drawer: PanelContainer
+var _drawer_title: Label
+var _menu_buttons: Array[Button] = []
+var _action_hint: Button
+var _privacy_button: Button
+const MENUS := ["行动", "局势", "手牌", "日志", "规则"]
+
+func _menu(index: int) -> void:
+	if index == 0 and _chronicle.visible:
+		return
+	_drawer.visible = index >= 0
+	_board.drawer_width = -_drawer.offset_left if _drawer.visible else 0.0
+	if index >= 0:
+		_tabs.current_tab = index
+		_drawer_title.text = MENUS[index]
+	for i in range(_menu_buttons.size()):
+		_menu_buttons[i].set_pressed_no_signal(i == index)
+
+func _toggle_menu(index: int) -> void:
+	_menu(-1 if _drawer.visible and _tabs.current_tab == index else index)
+
 func _build_ui() -> void:
-	var bg := ColorRect.new()
-	bg.color = BG
-	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	add_child(bg)
-	# 必须垫到最底层，否则会盖住场景里已有的 BoardView
-	move_child(bg, 0)
-
-	# ---- 顶部状态条 ----
-	var top_panel := _panel(Color(0.105, 0.115, 0.135))
-	top_panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
-	top_panel.offset_bottom = 46
-	add_child(top_panel)
-	var top_margin := MarginContainer.new()
-	top_margin.add_theme_constant_override("margin_left", 10)
-	top_margin.add_theme_constant_override("margin_top", 6)
-	top_margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	top_panel.add_child(top_margin)
+	_board = get_node("BoardView")
+	_board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_board.area_clicked.connect(_on_area_clicked)
+	add_child(_net)
+	_net.synced.connect(_online_sync)
+	_net.failed.connect(_connection_failed)
+	_net.reconnecting.connect(_reconnecting)
+	add_child(_settings)
+	_settings.home_requested.connect(_show_start_overlay)
+	add_child(_chronicle)
+	_chronicle.confirmed.connect(_next_chronicle)
+	_hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_hud)
+	var top := _panel(PANEL)
+	top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	top.offset_bottom = 62
+	_hud.add_child(top)
+	var line := HBoxContainer.new()
+	line.add_theme_constant_override("separation", 16)
+	top.add_child(line)
 	_top_left = HBoxContainer.new()
-	_top_left.add_theme_constant_override("separation", 18)
-	top_margin.add_child(_top_left)
-
-	# ---- 左侧地图 ----
-	_board = get_node_or_null("BoardView")
-	if _board == null:
-		_board = Control.new()
-		add_child(_board)
-	_board.anchor_left = 0.0
-	_board.anchor_right = 0.635
-	_board.anchor_top = 0.0
-	_board.anchor_bottom = 1.0
-	_board.offset_top = 50
-	_board.offset_right = -4
-	_board.offset_bottom = -6
-	if not _board.area_clicked.is_connected(_on_area_clicked):
-		_board.area_clicked.connect(_on_area_clicked)
-
-	# ---- 右侧面板 ----
-	var right_bg := Panel.new()
-	right_bg.anchor_left = 0.635
-	right_bg.anchor_right = 1.0
-	right_bg.anchor_top = 0.0
-	right_bg.anchor_bottom = 1.0
-	right_bg.offset_top = 48
-	right_bg.offset_left = 2
-	right_bg.offset_right = -6
-	right_bg.offset_bottom = -6
-	var rbs := StyleBoxFlat.new()
-	rbs.bg_color = Color(0.115, 0.125, 0.145)
-	rbs.set_corner_radius_all(6)
-	right_bg.add_theme_stylebox_override("panel", rbs)
-	add_child(right_bg)
-
-	var right := VBoxContainer.new()
-	right.anchor_left = 0.635
-	right.anchor_right = 1.0
-	right.anchor_top = 0.0
-	right.anchor_bottom = 1.0
-	right.offset_top = 52
-	right.offset_left = 6
-	right.offset_right = -8
-	right.offset_bottom = -6
-	right.add_theme_constant_override("separation", 6)
-	add_child(right)
-
-	# 当前行动提示
-	var head := _panel(PANEL)
-	head.custom_minimum_size = Vector2(0, 104)
-	right.add_child(head)
-	var hv := VBoxContainer.new()
-	hv.add_theme_constant_override("separation", 3)
-	head.add_child(hv)
-	_prompt_label = _label("", 16, TEXT)
-	_prompt_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	hv.add_child(_prompt_label)
-	_detail_label = _label("", 13, DIM)
-	_detail_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	hv.add_child(_detail_label)
-
-	# 常驻 VP 条：无需切换到「局势」页也能看到五派当前声望。
-	var vp_panel := _panel(PANEL)
-	vp_panel.custom_minimum_size = Vector2(0, 54)
-	right.add_child(vp_panel)
-	var vp_row := HBoxContainer.new()
-	vp_row.add_theme_constant_override("separation", 4)
-	vp_panel.add_child(vp_row)
-	var vp_title := _label("实时 VP", 12, GOLD)
-	vp_title.custom_minimum_size = Vector2(48, 0)
-	vp_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	vp_row.add_child(vp_title)
-	var vp_divider := VSeparator.new()
-	vp_row.add_child(vp_divider)
+	_top_left.add_theme_constant_override("separation", 16)
+	_top_left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	line.add_child(_top_left)
+	line.add_child(VSeparator.new())
+	line.add_child(_label("实时 VP", 14, GOLD))
 	for faction in FACTION_ORDER:
 		var cell := VBoxContainer.new()
-		cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cell.custom_minimum_size.x = 73
 		cell.add_theme_constant_override("separation", 0)
-		var faction_name := _label(str(FACTION_NAMES[faction]), 11, FACTION_COLORS[faction].lightened(0.35))
+		var faction_name := _label(FACTION_NAMES[faction], 14, FACTION_COLORS[faction].lightened(0.26))
 		faction_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		cell.add_child(faction_name)
 		var value := _label("—", 18, TEXT)
 		value.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		value.tooltip_text = "%s 当前累计 VP" % str(FACTION_NAMES[faction])
 		cell.add_child(value)
-		vp_row.add_child(cell)
+		line.add_child(cell)
 		_vp_value_labels[faction] = value
+	line.add_child(VSeparator.new())
+	var settings_btn := Button.new()
+	settings_btn.text = "  设置  Esc  "
+	settings_btn.pressed.connect(_settings.toggle)
+	line.add_child(settings_btn)
 
-	# 选项卡
+	var bottom := _panel(PANEL)
+	bottom.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	bottom.offset_top = -64
+	_hud.add_child(bottom)
+	var bar := HBoxContainer.new()
+	bar.add_theme_constant_override("separation", 10)
+	bottom.add_child(bar)
+	for i in range(MENUS.size()):
+		var button := Button.new()
+		button.text = MENUS[i]
+		button.toggle_mode = true
+		button.custom_minimum_size.x = 90
+		button.add_theme_color_override("font_pressed_color", GOLD)
+		button.pressed.connect(_toggle_menu.bind(i))
+		_menu_buttons.append(button)
+		bar.add_child(button)
+	bar.add_child(VSeparator.new())
+	_action_hint = _primary_button("", 42)
+	_action_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_action_hint.clip_text = true
+	_action_hint.pressed.connect(_menu.bind(0))
+	bar.add_child(_action_hint)
+	var reset := Button.new()
+	reset.text = "  复位地图  "
+	reset.tooltip_text = "滚轮缩放，按住右键拖动，中键复位。点击巴黎标题放大，点减号收起。"
+	reset.pressed.connect(_board.reset_view)
+	bar.add_child(reset)
+
+	_drawer = _panel(PANEL)
+	_drawer.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
+	_drawer.offset_left = -525
+	_drawer.offset_right = 0
+	_drawer.offset_top = 62
+	_drawer.offset_bottom = -64
+	_drawer.hide()
+	_hud.add_child(_drawer)
+	var right := VBoxContainer.new()
+	right.add_theme_constant_override("separation", 8)
+	_drawer.add_child(right)
+	var heading := HBoxContainer.new()
+	right.add_child(heading)
+	_drawer_title = _label("", 21, GOLD)
+	_drawer_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	heading.add_child(_drawer_title)
+	var close := Button.new()
+	close.text = "  收起  ×  "
+	close.pressed.connect(_menu.bind(-1))
+	heading.add_child(close)
 	_tabs = TabContainer.new()
+	_tabs.tabs_visible = false
 	_tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	right.add_child(_tabs)
 
@@ -212,10 +238,20 @@ func _build_ui() -> void:
 	action_scroll.name = "行动"
 	action_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_tabs.add_child(action_scroll)
+	var action_box := VBoxContainer.new()
+	action_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	action_scroll.add_child(action_box)
+	_prompt_label = _label("", 16, TEXT)
+	_prompt_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	action_box.add_child(_prompt_label)
+	_detail_label = _label("", 14, DIM)
+	_detail_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	action_box.add_child(_detail_label)
+	action_box.add_child(HSeparator.new())
 	_content_box = VBoxContainer.new()
 	_content_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_content_box.add_theme_constant_override("separation", 4)
-	action_scroll.add_child(_content_box)
+	action_box.add_child(_content_box)
 
 	# 局势页
 	var sit_scroll := ScrollContainer.new()
@@ -262,7 +298,10 @@ func _build_ui() -> void:
 	rules_scroll.add_child(rules)
 
 func _rules_text() -> String:
-	return """[b]《热月前夜 v3.0》核心流程[/b]
+	return """[b]地图操作[/b]
+滚轮缩放，按住右键拖动，中键复位。点击巴黎标题放大城区，点减号收起。悬停可查看控制方、影响力、价值和安定度。各色圆点内是对应派别的影响力。点击地区筛选行动，点击底栏提示查看当前决策。
+
+[b]《热月前夜 v3.0》核心流程[/b]
 1. [b]A 时事[/b]：翻开 2 张时事卡立即结算。
 2. [b]B 发牌与渐进混洗[/b]：五派【本命卡】回手（第 4 回合全面翻面进化）；第 3/5 回合混入中/晚期新牌；时代手牌补至 4 张（当权派 5 张）。
 3. [b]C 行动[/b]：轮流打牌——【本命卡】可放独门大招或当 2 AP；【时代牌】可作行动点（他派牌自动触发对方事件）、作事件（★唯一名场面触发后移出本局）、或作[b]密谋（每回合限 1 次：拿 2 AP，或免费研究 1 次 + 1 AP）[/b]。
@@ -330,7 +369,7 @@ func _open_overlay(min_size: Vector2, border_color: Color, border_w: int) -> VBo
 	add_child(_overlay_center)
 	var panel := PanelContainer.new()
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.11, 0.12, 0.14)
+	sb.bg_color = Color("#101c26f9")
 	sb.set_corner_radius_all(10)
 	sb.set_border_width_all(border_w)
 	sb.border_color = border_color
@@ -344,116 +383,349 @@ func _open_overlay(min_size: Vector2, border_color: Color, border_w: int) -> VBo
 	panel.add_child(v)
 	return v
 
+# 裁切框使用原图像素坐标，保留馆藏原件与版画题注。
+const PORTRAITS := {
+	"royalist": [preload("res://assets/portraits/louis.jpg"), Rect2(0, 0, 442, 442), "路易十六",
+		"王室、保王贵族和部分教士希望保住波旁王朝。他们反对削弱王权，力图恢复国王对政府的控制。"],
+	"constitutionalist": [preload("res://assets/portraits/lafayette.png"), Rect2(173, 58, 494, 494), "拉法耶特",
+		"温和改革派主张用宪法限制国王，以议会保障公民权利和财产。他们希望保留君主，阻止革命继续激化。"],
+	"girondin": [preload("res://assets/portraits/brissot.jpg"), Rect2(154, 123, 200, 200), "布里索",
+		"以外省议员为骨干的共和派主张对外作战，捍卫革命。他们重视商业自由，反对巴黎街头左右全国议会。"],
+	"jacobin": [preload("res://assets/portraits/robes.jpg"), Rect2(56, 73, 390, 390), "罗伯斯庇尔",
+		"激进共和派主张人民主权和政治平等。面对战争与内乱，他们要求集中权力，管制粮价，打击反革命。"],
+	"hebertist": [preload("res://assets/portraits/hebert.jpg"), Rect2(68, 29, 354, 354), "雅克-勒内·埃贝尔",
+		"扎根巴黎公社和无套裤汉运动的激进派要求严惩囤积者，保障平民面包供应，并削弱教会的社会影响。"]
+}
+
+func _faction_card(f: String) -> Control:
+	var single := _cfg_mode == "single"
+	var entry: Array = PORTRAITS[f]
+	var card := _panel(Color("#1c2c36"))
+	var style: StyleBoxFlat = card.get_theme_stylebox("panel")
+	style.border_color = Color("#51616a")
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(3)
+	card.custom_minimum_size.x = 244
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 7)
+	card.add_child(col)
+	var title := _label(FACTION_NAMES[f], 22, FACTION_COLORS[f].lightened(0.32))
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(title)
+	var atlas := AtlasTexture.new()
+	atlas.atlas = entry[0]
+	atlas.region = entry[1]
+	var photo := TextureRect.new()
+	photo.texture = atlas
+	photo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	photo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	photo.custom_minimum_size.y = 213
+	col.add_child(photo)
+	var name_label := _label(entry[2], 18, GOLD)
+	name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(name_label)
+	var intro := _label(entry[3], 15, TEXT)
+	intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	intro.custom_minimum_size.y = 124
+	intro.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	col.add_child(intro)
+	if single:
+		var label := _label("执掌" + FACTION_NAMES[f],17,GOLD)
+		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		label.custom_minimum_size.y = 42
+		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		col.add_child(label)
+		var pick := Button.new()
+		pick.flat = true
+		pick.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		pick.pressed.connect(_start_single.bind(f))
+		pick.mouse_entered.connect(func(): style.border_color = GOLD)
+		pick.mouse_exited.connect(func(): style.border_color = Color("#51616a"))
+		card.add_child(pick)
+	else:
+		var selector := OptionButton.new()
+		selector.custom_minimum_size.y = 42
+		selector.add_theme_font_size_override("font_size",17)
+		selector.item_selected.connect(_select_slot.bind(f))
+		_selectors[f] = selector
+		col.add_child(selector)
+	return card
+
 func _show_start_overlay() -> void:
 	_ensure_ui()
+	_net.leave()
+	_settings.online = false
+	play_mode = ""
+	_cfg_mode = ""
 	_close_overlay()
+	_ai_timer.stop()
+	_ai_busy = false
+	_chronicle.dismiss()
+	_settings.in_game = false
+	_slots.clear()
+	_selectors.clear()
+	session = null
 	handoff_active = false
-	var v: VBoxContainer = _open_overlay(Vector2(620, 400), Color(0.30, 0.32, 0.36), 1)
+	revealed_player = ""
+	handoff_player = ""
+	_hud.hide()
+	_board.setup(null)
+	_board.hide()
+	_home = Home.new()
+	_home.single.connect(_open_setup.bind("single"))
+	_home.hotseat.connect(_open_setup.bind("hotseat_hidden"))
+	_home.online.connect(_open_join)
+	add_child(_home)
 
-	var title := _label("热月前夜", 34, GOLD)
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	v.add_child(title)
-	var sub := _label("法国大革命 1789–1794 · 轻量化非对称卡牌驱动桌游 v3.0", 14, DIM)
-	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	v.add_child(sub)
+func _open_join() -> void:
+	_close_overlay()
+	_board.show()
+	_cfg_mode = "join"
+	var v := _open_overlay(Vector2(520,0),GOLD,1)
+	v.add_theme_constant_override("separation",14)
+	v.add_child(_label("联机模式",28,GOLD))
+	v.add_child(_label("服务器地址",16,TEXT))
+	_address = LineEdit.new()
+	_address.placeholder_text = "IP:端口号"
+	_address.text = _net.address
+	_address.custom_minimum_size.y = 44
+	v.add_child(_address)
+	v.add_child(_label("你的昵称",16,TEXT))
+	_nickname = LineEdit.new()
+	_nickname.text = _net.nickname
+	_nickname.max_length = 12
+	_nickname.placeholder_text = "1 至 12 个字符"
+	_nickname.custom_minimum_size.y = 44
+	v.add_child(_nickname)
+	_online_status = _label("输入相同的服务器地址即可进入同一房间。",15,DIM)
+	_online_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	v.add_child(_online_status)
+	var bar := HBoxContainer.new()
+	bar.add_theme_constant_override("separation",12)
+	v.add_child(bar)
+	var back := Button.new()
+	back.text = "返回首页"
+	back.custom_minimum_size.x = 142
+	back.pressed.connect(_show_start_overlay)
+	bar.add_child(back)
+	_join_button = _primary_button("进入房间",46)
+	_join_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_join_button.pressed.connect(_join)
+	bar.add_child(_join_button)
+	_address.text_submitted.connect(func(_text): _nickname.grab_focus())
+	_nickname.text_submitted.connect(func(_text): _join())
+	_nickname.grab_focus()
+
+func _join() -> void:
+	if _join_button.disabled:
+		return
+	_join_button.disabled = true
+	_online_status.text = "正在连接…"
+	_online_status.modulate = Color.WHITE
+	_net.join_room(_address.text,_nickname.text)
+
+func _connection_failed(problem: String) -> void:
+	if _cfg_mode != "join":
+		if _settings.visible:
+			_settings.toggle()
+		_show_start_overlay()
+		_open_join()
+	_online_status.text = problem
+	_online_status.modulate = Color("#ff947d")
+	_join_button.disabled = false
+
+func _refresh_room() -> void:
+	_slots = _net.slots.duplicate()
+	var names := []
+	for id in _net.players:
+		names.append(str(_net.players[id]) + ("（你）" if id == _net.pid else ""))
+	_roster.text = "%d / 5　　%s" % [names.size(),"　·　".join(names)]
+	_roster.tooltip_text = _roster.text
+	for f in FACTION_ORDER:
+		var box: OptionButton = _selectors[f]
+		box.clear()
+		box.add_item("空位",EMPTY)
+		for id in _net.players:
+			box.add_item(_net.players[id],int(id))
+		box.add_item("AI",ADD_AI)
+		var owner: String = _slots.get(f,"")
+		box.select(box.get_item_index(EMPTY if owner == "" else (ADD_AI if owner == "ai" else int(owner))))
+		box.add_theme_color_override("font_color",GOLD if owner == _net.pid else (DIM if owner == "" else TEXT))
+		box.disabled = _net.busy
+	_start_button.disabled = _net.busy or _slots.size() != FACTION_ORDER.size()
+	_start_button.text = "开始对局" if _slots.size() == FACTION_ORDER.size() else "分配席位　%d / 5" % _slots.size()
+	_online_status.text = "所有人都可以分配席位和开始对局。"
+	_online_status.modulate = Color.WHITE
+
+func _online_sync(packet: Dictionary) -> void:
+	if not packet.has("game"):
+		if _cfg_mode != "online":
+			_open_setup("online")
+		_refresh_room()
+		if packet.error != "":
+			_online_status.text = packet.error
+			_online_status.modulate = Color("#ff947d")
+		return
+	var data: Dictionary = packet.game
+	_slots = _net.slots.duplicate()
+	if session == null:
+		_close_overlay()
+		play_mode = "online"
+		_settings.online = true
+		_settings.in_game = true
+		_hud.show()
+		_menu(-1)
+		_chronicle.reset_position()
+		session = Session.new()
+		session.state = Session.GameStateScript.new()
+		_board.setup(session.state)
+	# 网络客户端只更新显示用视图，不调用 setup、advance 或 choose。
+	session.state.load_dict(data.state)
+	session.pending = data.pending
+	session.log_lines = data.logs
+	session.over = data.over
+	session.victory_info = data.victory
+	human_player = _net.pid
+	human_factions = Variants.factions_for_player(session.state,human_player)
+	ai_factions = FACTION_ORDER.filter(func(f): return _net.slots.get(f) == "ai")
+	if show_chronicle:
+		session.chronicle.queue.append_array(data.events)
+	_selected_area = ""
+	_refresh()
+	if packet.error != "" and not _chronicle.visible:
+		_action_hint.text = packet.error + "　·　" + _action_hint.text
+
+func _reconnecting() -> void:
+	_selected_area = ""
+	if not _chronicle.visible:
+		_render_pending()
+	_action_hint.text = "连接中断，正在重连…"
+
+func _submit_choice(index: int) -> void:
+	if play_mode == "online":
+		if session.current_faction() in human_factions and _net.submit({"op":"choose","index":index}):
+			_render_pending()
+		return
+	session.choose(index)
+	_refresh()
+
+func _open_setup(mode: String) -> void:
+	_close_overlay()
+	_board.show()
+	_cfg_mode = mode
+	_slots.clear()
+	_selectors.clear()
+	var single := mode == "single"
+	var v := _open_overlay(Vector2(1320,0),Color("#bc9c62"),1)
+	v.add_theme_constant_override("separation",15)
+	var heading := HBoxContainer.new()
+	v.add_child(heading)
+	var online := mode == "online"
+	heading.add_child(_label("联机房间" if online else ("单人模式" if single else "热座模式"),30,GOLD))
+	var subtitle := _label("　" + _net.address if online else ("　选择派别" if single else "　分配席位"),18,TEXT)
+	subtitle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	heading.add_child(subtitle)
+	if online:
+		_roster = _label("",16,GOLD)
+		_roster.clip_text = true
+		_roster.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_roster.size_flags_stretch_ratio = 3
+		_roster.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		heading.add_child(_roster)
+	elif not single:
+		var privacy := CheckButton.new()
+		privacy.text = "交接时遮挡手牌"
+		privacy.button_pressed = true
+		privacy.toggled.connect(func(on): _cfg_mode = "hotseat_hidden" if on else "hotseat_trust")
+		heading.add_child(privacy)
 	v.add_child(HSeparator.new())
+	var cards := HBoxContainer.new()
+	cards.add_theme_constant_override("separation",14)
+	cards.alignment = BoxContainer.ALIGNMENT_CENTER
+	v.add_child(cards)
+	for f in FACTION_ORDER:
+		cards.add_child(_faction_card(f))
+	var footer := HBoxContainer.new()
+	footer.add_theme_constant_override("separation",20)
+	v.add_child(footer)
+	var back := Button.new()
+	back.text = "返回首页"
+	back.custom_minimum_size = Vector2(145,46)
+	back.pressed.connect(_show_start_overlay)
+	footer.add_child(back)
+	var hint := _label("点击肖像开始对局，其余四派由 AI 控制。" if single else "同一玩家可以执掌多个派别。",16,DIM)
+	hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	footer.add_child(hint)
+	if online:
+		_online_status = hint
+	if not single:
+		_start_button = _primary_button("开始对局",46)
+		_start_button.custom_minimum_size.x = 224
+		_start_button.pressed.connect(_start_custom)
+		footer.add_child(_start_button)
+		_refresh_slots()
 
-	# —— 人数 ——
-	v.add_child(_label("玩家人数", 15, TEXT))
-	var cnt_box := HBoxContainer.new()
-	cnt_box.add_theme_constant_override("separation", 6)
-	v.add_child(cnt_box)
-	for n in [2, 3, 4, 5]:
-		var b := Button.new()
-		b.text = ("● %d 人" if n == _cfg_players else "%d 人") % n
-		b.custom_minimum_size = Vector2(104, 38)
-		b.pressed.connect(_on_cfg_players.bind(n))
-		cnt_box.add_child(b)
+func _refresh_slots() -> void:
+	if _cfg_mode == "online":
+		_refresh_room()
+		return
+	var used := _slots.values()
+	var next := _next_player()
+	for f in FACTION_ORDER:
+		var selector: OptionButton = _selectors[f]
+		selector.clear()
+		selector.add_item("空位",EMPTY)
+		for i in range(FACTION_ORDER.size()):
+			if str(i) in used:
+				selector.add_item("玩家 %d" % (i+1),i)
+		if next >= 0:
+			selector.add_item("添加玩家",ADD_PLAYER)
+		selector.add_item("AI" if _slots.get(f) == "ai" else "添加 AI",ADD_AI)
+		var value: String = _slots.get(f,"")
+		var selected := EMPTY if value == "" else (ADD_AI if value == "ai" else int(value))
+		selector.select(selector.get_item_index(selected))
+		selector.add_theme_color_override("font_color",DIM if value == "" else (TEXT if value == "ai" else GOLD))
+	_start_button.disabled = _slots.size() < FACTION_ORDER.size()
+	_start_button.mouse_default_cursor_shape = Control.CURSOR_ARROW if _start_button.disabled else Control.CURSOR_POINTING_HAND
+	_start_button.text = "开始对局" if not _start_button.disabled else "分配席位　%d / 5" % _slots.size()
 
-	var assigns: Dictionary = Variants.assignments(_cfg_players)
-	var comp := _label("座次：" + _assignments_text(assigns), 11, GOLD)
-	comp.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	v.add_child(comp)
-	if _cfg_players == 2:
-		var px := _label("2 人局：埃贝尔派由「巴黎多数」持有者代打。", 12, DIM)
-		px.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		v.add_child(px)
+func _next_player() -> int:
+	for i in range(FACTION_ORDER.size()):
+		if str(i) not in _slots.values():
+			return i
+	return -1
 
-	v.add_child(HSeparator.new())
+func _select_slot(index: int, faction: String) -> void:
+	var id: int = _selectors[faction].get_item_id(index)
+	if _cfg_mode == "online":
+		var value := "" if id == EMPTY else ("ai" if id == ADD_AI else str(id))
+		_net.submit({"op":"seat","faction":faction,"owner":value})
+		_refresh_room()
+		return
+	match id:
+		EMPTY:
+			_slots.erase(faction)
+		ADD_PLAYER:
+			_slots[faction] = str(_next_player())
+		ADD_AI:
+			_slots[faction] = "ai"
+		_:
+			_slots[faction] = str(id)
+	_refresh_slots()
 
-	# —— 模式 ——
-	v.add_child(_label("对局模式", 15, TEXT))
-	var mode_box := HBoxContainer.new()
-	mode_box.add_theme_constant_override("separation", 6)
-	v.add_child(mode_box)
-	for m in [["single", "单人（你 + AI）"], ["hotseat_trust", "热座 · 信任"], ["hotseat_hidden", "热座 · 遮挡交接"]]:
-		var b2 := Button.new()
-		b2.text = ("● " if _cfg_mode == str(m[0]) else "") + str(m[1])
-		b2.custom_minimum_size = Vector2(190, 38)
-		b2.pressed.connect(_on_cfg_mode.bind(str(m[0])))
-		mode_box.add_child(b2)
-
-	# —— 单人：选座位 ——
-	if _cfg_mode == "single":
-		var seats: Array = assigns.keys()
-		seats.sort_custom(func(a, b): return int(a) < int(b))
-		var has_seat := false
-		for pid in seats:
-			if str(pid) == _cfg_seat:
-				has_seat = true
-		if not has_seat:
-			_cfg_seat = str(seats[0])
-		var srow := HBoxContainer.new()
-		srow.add_theme_constant_override("separation", 6)
-		srow.add_child(_label("你执掌：", 14, TEXT))
-		for pid in seats:
-			var b3 := Button.new()
-			var label := "玩家%s" % str(int(pid) + 1)
-			b3.text = ("● " + label) if _cfg_seat == str(pid) else label
-			b3.custom_minimum_size = Vector2(92, 36)
-			b3.pressed.connect(_on_cfg_seat.bind(str(pid)))
-			srow.add_child(b3)
-		v.add_child(srow)
-
-	v.add_child(HSeparator.new())
-	var start_btn := _primary_button("开始对局")
-	start_btn.pressed.connect(_on_start_pressed)
-	v.add_child(start_btn)
-
-	var tip := _label("提示：地图可点击，点地区可筛选该地能做的动作。遮挡模式下换人前会先盖住手牌。", 12, DIM)
-	tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	v.add_child(tip)
-
-func _assignments_text(assigns: Dictionary) -> String:
-	var ids: Array = assigns.keys()
-	ids.sort_custom(func(a, b): return int(a) < int(b))
-	var parts := []
-	for pid in ids:
-		var names := []
-		for f in assigns[pid]:
-			names.append(str(FACTION_NAMES.get(str(f), str(f))))
-		parts.append("玩家%s：%s" % [str(int(pid) + 1), "、".join(names)])
-	return " ｜ ".join(parts)
-
-func _on_cfg_players(n: int) -> void:
-	_cfg_players = n
-	_cfg_seat = "0"
-	_show_start_overlay()
-
-func _on_cfg_mode(m: String) -> void:
-	_cfg_mode = m
-	_show_start_overlay()
-
-func _on_cfg_seat(pid: String) -> void:
-	_cfg_seat = pid
-	_show_start_overlay()
-
-func _on_start_pressed() -> void:
-	_start_config(_cfg_mode, _cfg_players, _cfg_seat)
+func _start_custom() -> void:
+	if _slots.size() != FACTION_ORDER.size():
+		return
+	if _cfg_mode == "online":
+		_net.submit({"op":"start"})
+		_refresh_room()
+		return
+	play_mode = _cfg_mode
+	_start_game(_slots)
 
 # —— 兼容旧入口（测试 / 截图脚本）——
 func _start_single(faction: String) -> void:
-	var idx := ["royalist", "constitutionalist", "girondin", "jacobin", "hebertist"].find(faction)
+	var idx := FACTION_ORDER.find(faction)
 	_start_config("single", 5, str(maxi(0, idx)))
 
 func _start_hotseat() -> void:
@@ -465,17 +737,31 @@ func _start_config(mode: String, players: int, seat: String) -> void:
 	human_player = seat
 	_start_game()
 
-func _start_game() -> void:
+func _start_game(slots: Dictionary = {}) -> void:
 	_ensure_ui()
+	_settings.in_game = true
+	_board.show()
+	_hud.show()
+	_menu(-1)
 	_close_overlay()
 	handoff_active = false
 	revealed_player = ""
 	handoff_player = ""
+	_ai_timer.stop()
+	_ai_busy = false
+	_chronicle.hide()
+	_chronicle.reset_position()
 	session = Session.new()
+	session.chronicle.enabled = show_chronicle
 	var seed_value := int(Time.get_unix_time_from_system()) % 1000000
-	session.setup(seed_value, cfg_players)
-	_setup_ai_factions()
-	session.ai_factions = ai_factions
+	session.setup(seed_value, cfg_players, slots)
+	if slots.is_empty():
+		_setup_ai_factions()
+		session.ai_factions = ai_factions
+	else:
+		cfg_players = session.player_count
+		ai_factions = session.ai_factions
+		human_factions = FACTION_ORDER.filter(func(f): return f not in ai_factions)
 	_selected_area = ""
 	_board.setup(session.state)
 	_refresh()
@@ -500,10 +786,10 @@ func _setup_ai_factions() -> void:
 func _is_ai_faction(faction: String) -> bool:
 	if faction == "":
 		return false
-	if play_mode != "single":
-		return false
 	if faction in ai_factions:
 		return true
+	if play_mode != "single":
+		return false
 	if session != null and session.player_count == 2 and faction == "hebertist":
 		var owner := Variants.effective_owner_player(session.state, faction)
 		return owner == "" or owner != human_player
@@ -525,7 +811,7 @@ func _show_handoff_overlay(pid: String) -> void:
 	var sub := _label("你执掌：" + "、".join(names), 14, TEXT)
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(sub)
-	if session.player_count == 2:
+	if session.state.hebertist_proxy == "paris_majority":
 		var px := _label("（若你此刻持有巴黎多数，埃贝尔派也由你代打）", 12, DIM)
 		px.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		v.add_child(px)
@@ -551,6 +837,8 @@ func _maybe_handoff() -> bool:
 	if session == null or session.pending.is_empty() or session.is_over():
 		return false
 	var fac := str(session.pending.get("faction", ""))
+	if _is_ai_faction(fac):
+		return false
 	var owner := Variants.effective_owner_player(session.state, fac)
 	if owner == "" or owner == revealed_player:
 		return false
@@ -565,9 +853,21 @@ func _toggle_hidden() -> void:
 		revealed_player = ""
 	_refresh()
 
+# 先移出容器，确保同一帧连续刷新或换人时只有新内容可以被访问。
+func _discard(control: Node) -> void:
+	control.get_parent().remove_child(control)
+	if is_node_ready():
+		control.queue_free()
+	else:
+		# 初始化期间还没有帧末清理，连续推进决策时立即回收旧控件。
+		control.free()
+
 func _close_overlay() -> void:
+	if is_instance_valid(_home):
+		_discard(_home)
+		_home = null
 	if _overlay_center != null and is_instance_valid(_overlay_center):
-		_overlay_center.queue_free()
+		_discard(_overlay_center)
 	_overlay_center = null
 	_overlay = null
 
@@ -607,7 +907,7 @@ func _show_endgame() -> void:
 		v.add_child(row)
 
 	v.add_child(HSeparator.new())
-	var again := _primary_button("再来一局", 38)
+	var again := _primary_button("返回首页", 38)
 	again.pressed.connect(_show_start_overlay)
 	v.add_child(again)
 
@@ -622,10 +922,35 @@ func _refresh() -> void:
 	_refresh_situation()
 	_refresh_hand()
 	_refresh_log()
+	_board.queue_redraw()
+	if _chronicle.visible:
+		return
+	_next_chronicle()
+
+func _next_chronicle() -> void:
+	var queue: Array = session.chronicle.queue
+	if is_instance_valid(_privacy_button):
+		_privacy_button.disabled = not queue.is_empty()
+	_menu_buttons[0].disabled = not queue.is_empty()
+	_action_hint.disabled = not queue.is_empty()
+	if not queue.is_empty():
+		# 保留查阅页，暂时收起行动，确认后恢复玩家选中的面板。
+		if _tabs.current_tab == 0:
+			_drawer.hide()
+			_board.drawer_width = 0.0
+		_board.set_highlight([])
+		_ai_timer.stop()
+		_ai_busy = false
+		_action_hint.text = "革命纪事　·　等待确认"
+		_action_hint.tooltip_text = ""
+		var entry: Dictionary = queue.pop_front()
+		_chronicle.present(entry, queue.size(), _settings.bell_volume.value)
+		return
+	_drawer.visible = _menu_buttons[_tabs.current_tab].button_pressed
+	_board.drawer_width = -_drawer.offset_left if _drawer.visible else 0.0
 	# 遮挡模式：先把画面停在交接界面，再决定渲染谁的选项
 	var need_handoff := _maybe_handoff()
 	_render_pending()
-	_board.queue_redraw()
 	if session.is_over():
 		_show_endgame()
 		return
@@ -633,39 +958,38 @@ func _refresh() -> void:
 		return
 	_maybe_schedule_ai()
 
+func _sync_prompt() -> void:
+	_action_hint.text = _prompt_label.text + "　›"
+	_action_hint.tooltip_text = _prompt_label.text + "\n" + _detail_label.text
+
 func _refresh_top() -> void:
 	for c in _top_left.get_children():
-		c.queue_free()
+		_discard(c)
 	var st = session.state
-	_top_left.add_child(_label("回合 %d/6" % st.round, 13, TEXT))
-	_top_left.add_child(_label("当权：%s" % str(st.FACTION_NAMES.get(st.ruling, "-")), 13, FACTION_COLORS.get(st.ruling, TEXT).lightened(0.4)))
-	_top_left.add_child(_label("国防：%s" % str(st.FACTION_NAMES.get(st.defense_leader, "-")), 13, DIM))
-	_top_left.add_child(_label("干涉 %d/8" % st.interference, 12, DIM))
-	_top_left.add_child(_label("推进 %d/3" % st.enemy_advance, 12, DIM))
-	var ter_col := Color(0.95, 0.35, 0.32) if st.terror >= 3 else DIM
-	_top_left.add_child(_label("恐怖 %d/5" % st.terror, 12, ter_col))
-	_top_left.add_child(_label("国力 %d" % War.national_strength(st), 12, GOLD))
-	var pm := AreaControl.paris_majority_holder(st)
-	_top_left.add_child(_label("巴黎多数：%s" % str(st.FACTION_NAMES.get(pm, "无")), 12, FACTION_COLORS.get(pm, DIM).lightened(0.3)))
-	if st.paris_shield != "":
-		_top_left.add_child(_label("🛡护盾:%s" % _area_name(st.paris_shield), 11, FACTION_COLORS["constitutionalist"].lightened(0.4)))
-	if st.federalist_autonomy:
-		_top_left.add_child(_label("🏛联邦自治", 11, FACTION_COLORS["girondin"].lightened(0.4)))
+	_top_left.add_child(_label("热月前夜", 20, GOLD))
+	_top_left.add_child(_label("回合  %d / 6" % st.round, 15, TEXT))
+	_top_left.add_child(VSeparator.new())
+	_top_left.add_child(_label("当权  " + str(st.FACTION_NAMES.get(st.ruling, "无")), 14, TEXT))
+	_top_left.add_child(_label("国力  %d" % War.national_strength(st), 14, GOLD))
+	_top_left.add_child(_label("恐怖  %d / 5" % st.terror, 14, Color.SALMON if st.terror >= 3 else DIM))
 	if st.war.get("at_war", false):
-		_top_left.add_child(_label("⚔ 战争中 · 第 %d 波" % (int(st.war.get("fought", 0)) + 1), 12, Color(0.95, 0.45, 0.35)))
-	if play_mode != "single":
+		_top_left.add_child(_label("战争  第 %d 波" % (int(st.war.get("fought", 0)) + 1), 14, Color.SALMON))
+	if play_mode == "online":
+		var me := _label("你 · " + _net.nickname,14,GOLD)
+		me.clip_text = true
+		me.custom_minimum_size.x = 94
+		me.tooltip_text = _net.nickname
+		_top_left.add_child(me)
+	elif play_mode == "single":
+		_top_left.add_child(VSeparator.new())
+		for f in human_factions:
+			_top_left.add_child(_label("你 · " + FACTION_NAMES[f], 14, FACTION_COLORS[f].lightened(0.35)))
+	else:
 		var tg := Button.new()
 		tg.text = "遮挡：开" if play_mode == "hotseat_hidden" else "遮挡：关"
-		tg.tooltip_text = "热座时是否隐藏非当前玩家手牌（切换后会重新要求交接）"
+		_privacy_button = tg
 		tg.pressed.connect(_toggle_hidden)
 		_top_left.add_child(tg)
-	if play_mode == "single":
-		var me := HBoxContainer.new()
-		me.add_theme_constant_override("separation", 4)
-		me.add_child(_label("你执掌：", 13, DIM))
-		for f in human_factions:
-			me.add_child(_label(str(FACTION_NAMES.get(str(f), str(f))), 11, FACTION_COLORS.get(str(f), TEXT).lightened(0.35)))
-		_top_left.add_child(me)
 
 func _refresh_vp() -> void:
 	if _vp_value_labels.is_empty():
@@ -678,9 +1002,21 @@ func _refresh_vp() -> void:
 
 func _refresh_situation() -> void:
 	for c in _situation_box.get_children():
-		c.queue_free()
+		_discard(c)
 	var st = session.state
+	if play_mode == "online":
+		for f in FACTION_ORDER:
+			var pid: String = _net.slots[f]
+			var who: String = _net.players.get(pid,"AI")
+			_situation_box.add_child(_label("%s　%s%s" % [FACTION_NAMES[f],who,"（断线）" if pid in _net.away else ""],15,FACTION_COLORS[f].lightened(.35)))
+		_situation_box.add_child(HSeparator.new())
 
+	_situation_box.add_child(_label("国防领袖  %s　干涉 %d / 8　敌军推进 %d / 3" % [
+		st.FACTION_NAMES.get(st.defense_leader, "无"), st.interference, st.enemy_advance], 15, TEXT))
+	if st.paris_shield != "":
+		_situation_box.add_child(_label("巴黎护盾　" + _area_name(st.paris_shield), 14, TEXT))
+	if st.federalist_autonomy:
+		_situation_box.add_child(_label("联邦自治", 14, TEXT))
 	_situation_box.add_child(_label("派系局势", 16, GOLD))
 	var grid := GridContainer.new()
 	grid.columns = 5
@@ -767,8 +1103,22 @@ func _refresh_hand() -> void:
 	if _hand_box == null or session == null:
 		return
 	for c in _hand_box.get_children():
-		c.queue_free()
+		_discard(c)
 	var faction := str(session.pending.get("faction", ""))
+	if play_mode == "online":
+		if human_factions.is_empty():
+			_hand_box.add_child(_label("观战中，未分配派别。",15,DIM))
+			return
+		var mine := human_factions.duplicate()
+		if faction in mine:
+			mine.erase(faction)
+			mine.push_front(faction)
+		for f in mine:
+			_append_hand(f,f == faction and session.pending.get("kind") == "pick_card")
+		return
+	_append_hand(faction)
+
+func _append_hand(faction: String, playable := true) -> void:
 	if faction == "":
 		faction = str(session.state.ruling)
 	if faction == "":
@@ -778,10 +1128,9 @@ func _refresh_hand() -> void:
 	var count: int = cards_all.size()
 	var hidden := false
 	var hidden_reason := ""
-	if play_mode == "single":
-		if _is_ai_faction(faction):
-			hidden = true
-			hidden_reason = "AI"
+	if _is_ai_faction(faction):
+		hidden = true
+		hidden_reason = "AI"
 	elif play_mode == "hotseat_hidden":
 		var owner := Variants.effective_owner_player(session.state, faction)
 		if owner != revealed_player:
@@ -794,14 +1143,15 @@ func _refresh_hand() -> void:
 	if cards.is_empty():
 		_hand_box.add_child(_label("%s：手牌已空" % who, 12, DIM))
 		return
-	_hand_box.add_child(_label("%s：手牌 %d 张（点击可在选牌时直接打出）" % [who, count], 11, DIM))
+	_hand_box.add_child(_label("%s：手牌 %d 张%s" % [who,count,"（选牌时点击打出）" if playable else ""],13,GOLD if playable else DIM))
 	var idx := 0
 	for card in cards:
 		var cv := CardView.new()
 		var owner_f := str(card.get("faction", ""))
 		var fname := str(session.state.FACTION_NAMES.get(owner_f, "中立"))
 		cv.setup(card, idx, FACTION_COLORS.get(owner_f, Color(0.5, 0.5, 0.55)), fname)
-		cv.card_pressed.connect(_on_card_pressed)
+		if playable:
+			cv.card_pressed.connect(_on_card_pressed)
 		_hand_box.add_child(cv)
 		idx += 1
 
@@ -819,8 +1169,14 @@ func _refresh_log() -> void:
 	_log_label.text = s
 
 func _render_pending() -> void:
+	_fill_actions()
+	var actions := _tabs.get_tab_control(0) as ScrollContainer
+	actions.scroll_vertical = 0
+	_sync_prompt()
+
+func _fill_actions() -> void:
 	for c in _content_box.get_children():
-		c.queue_free()
+		_discard(c)
 	if session.pending.is_empty():
 		_prompt_label.text = "对局已结束" if session.is_over() else "等待中…"
 		_detail_label.text = ""
@@ -839,10 +1195,27 @@ func _render_pending() -> void:
 		_content_box.add_child(_label("（交接界面打开中）", 14, DIM))
 		return
 	var is_ai := _is_ai_faction(faction)
+	if play_mode == "online" and (_net.busy or kind == "waiting"):
+		var pid: String = _net.slots.get(faction,"")
+		var actor: String = _net.players.get(pid,"AI")
+		_prompt_label.text = "等待 %s · %s 行动" % [actor,who]
+		if pid in _net.away:
+			_prompt_label.text = "%s 已断线，等待重连或 AI 接管" % actor
+		if _net.busy:
+			_prompt_label.text = "等待服务器同步…"
+		_prompt_label.add_theme_color_override("font_color",GOLD)
+		_detail_label.text = ""
+		_board.set_highlight([])
+		return
 	var ptxt := str(p.get("prompt", ""))
 	var who_prefix := who + "："
 	if ptxt.begins_with(who_prefix):
 		ptxt = ptxt.substr(who_prefix.length())
+	var owner := Variants.effective_owner_player(session.state,faction)
+	if play_mode == "online":
+		who = "你 · " + who
+	elif play_mode != "single" and not is_ai and owner != "":
+		who = "玩家 %d · %s" % [int(owner)+1,who]
 	_prompt_label.text = "%s%s%s" % [who, "（AI）" if is_ai else "", (" · " + ptxt) if ptxt != "" else ""]
 	_prompt_label.add_theme_color_override("font_color", FACTION_COLORS.get(faction, TEXT).lightened(0.45))
 	_detail_label.text = str(p.get("detail", ""))
@@ -919,7 +1292,7 @@ func _render_options(p: Dictionary) -> void:
 		clear.pressed.connect(_clear_filter)
 		bar.add_child(clear)
 		_content_box.add_child(bar)
-	else:
+	elif p.get("kind", "") in ["action", "debate", "choose_target"]:
 		_content_box.add_child(_label("提示：点击地图上的地区，可只看该地区能做的动作", 12, DIM))
 
 	if filtered.is_empty():
@@ -930,6 +1303,7 @@ func _render_options(p: Dictionary) -> void:
 		var o: Dictionary = item["opt"]
 		var b := Button.new()
 		b.text = str(o.get("label", "?"))
+		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		b.custom_minimum_size = Vector2(0, 40)
 		b.add_theme_font_size_override("font_size", 14)
@@ -949,7 +1323,7 @@ func _area_name(area_id: String) -> String:
 # 交互
 # =====================================================================
 func _on_card_pressed(card_index: int) -> void:
-	if handoff_active or session == null or session.pending.is_empty():
+	if _chronicle.visible or handoff_active or session == null or session.pending.is_empty():
 		return
 	if str(session.pending.get("kind", "")) != "pick_card":
 		return
@@ -964,32 +1338,31 @@ func _on_card_pressed(card_index: int) -> void:
 	for i in range(opts.size()):
 		if str(opts[i].get("card", "")) == cid:
 			_selected_area = ""
-			session.choose(i)
-			_refresh()
+			_submit_choice(i)
 			return
 
 func _on_pass_pressed() -> void:
-	if handoff_active or session == null or session.pending.is_empty():
+	if _chronicle.visible or handoff_active or session == null or session.pending.is_empty():
+		return
+	if _is_ai_faction(session.current_faction()):
 		return
 	var opts: Array = session.pending.get("options", [])
 	for i in range(opts.size()):
 		if str(opts[i].get("type", "")) == "pass":
-			session.choose(i)
-			_refresh()
+			_submit_choice(i)
 			return
 
 func _on_option_pressed(opt_index: int) -> void:
-	if handoff_active or session == null or session.pending.is_empty():
+	if _chronicle.visible or handoff_active or session == null or session.pending.is_empty():
 		return
 	var faction := str(session.pending.get("faction", ""))
 	if _is_ai_faction(faction):
 		return
 	_selected_area = ""
-	session.choose(opt_index)
-	_refresh()
+	_submit_choice(opt_index)
 
 func _on_area_clicked(area_id: String) -> void:
-	if handoff_active or session == null or session.pending.is_empty():
+	if _chronicle.visible or handoff_active or session == null or session.pending.is_empty():
 		return
 	var kind := str(session.pending.get("kind", ""))
 	var faction := str(session.pending.get("faction", ""))
@@ -1004,11 +1377,11 @@ func _on_area_clicked(area_id: String) -> void:
 				matches.append(i)
 		if matches.size() == 1:
 			_selected_area = ""
-			session.choose(int(matches[0]))
-			_refresh()
+			_submit_choice(int(matches[0]))
 			return
 	if kind != "action" and kind != "debate" and kind != "choose_target":
 		return
+	_menu(0)
 	if _selected_area == area_id:
 		_selected_area = ""
 	else:
@@ -1023,6 +1396,8 @@ func _clear_filter() -> void:
 # AI
 # =====================================================================
 func _maybe_schedule_ai() -> void:
+	if play_mode == "online":
+		return
 	if session == null or session.pending.is_empty() or session.is_over():
 		return
 	if _ai_timer == null or not is_inside_tree() or not _ai_timer.is_inside_tree():
@@ -1034,6 +1409,10 @@ func _maybe_schedule_ai() -> void:
 
 func _ai_step() -> void:
 	_ai_busy = false
+	if play_mode == "online":
+		return
+	if _chronicle.visible:
+		return
 	if session == null or session.is_over() or session.pending.is_empty():
 		return
 	var faction := str(session.pending.get("faction", ""))

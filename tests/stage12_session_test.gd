@@ -5,8 +5,26 @@ extends SceneTree
 const Session := preload("res://core/session.gd")
 const Ai := preload("res://core/ai.gd")
 
+func _test_war_discard(failures: Array[String]) -> void:
+	for kind in ["support", "sabotage"]:
+		var ses := Session.new()
+		ses.setup(919390, 3)
+		ses._support_queue = ["royalist", "jacobin"]
+		ses._step_e_support()
+		var options: Array = ses.pending.options
+		var index := options.find_custom(func(o): return o.type == kind)
+		if index < 0:
+			failures.append("没有生成战争选项 " + kind)
+			continue
+		var cid: String = options[index].card
+		var before: int = ses.state.main_discard.size()
+		ses.choose(index)
+		if cid.is_empty() or cid in ses.state.hands.royalist or ses.state.main_discard.size() != before + 1 or ses.state.main_discard.back() != cid:
+			failures.append(kind + " 未将所选手牌移入弃牌堆")
+
 func _initialize() -> void:
 	var failures: Array[String] = []
+	_test_war_discard(failures)
 
 	var games := 8
 	var winners := {}
