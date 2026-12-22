@@ -19,6 +19,7 @@ const FACTION_NAMES := {
 	"royalist": "王党", "constitutionalist": "立宪派", "girondin": "吉伦特派",
 	"jacobin": "雅各宾派", "hebertist": "埃贝尔派",
 }
+const FACTION_ORDER := ["royalist", "constitutionalist", "girondin", "jacobin", "hebertist"]
 
 const FACTION_COLORS := {
 	"royalist": Color(0.58, 0.55, 0.50),
@@ -57,6 +58,7 @@ var _situation_box: VBoxContainer
 var _hand_box: VBoxContainer
 var _log_label: RichTextLabel
 var _tabs: TabContainer
+var _vp_value_labels: Dictionary = {}
 var _overlay: PanelContainer
 var _overlay_center: CenterContainer
 var _ai_timer: Timer
@@ -172,6 +174,33 @@ func _build_ui() -> void:
 	_detail_label = _label("", 13, DIM)
 	_detail_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hv.add_child(_detail_label)
+
+	# 常驻 VP 条：无需切换到「局势」页也能看到五派当前声望。
+	var vp_panel := _panel(PANEL)
+	vp_panel.custom_minimum_size = Vector2(0, 54)
+	right.add_child(vp_panel)
+	var vp_row := HBoxContainer.new()
+	vp_row.add_theme_constant_override("separation", 4)
+	vp_panel.add_child(vp_row)
+	var vp_title := _label("实时 VP", 12, GOLD)
+	vp_title.custom_minimum_size = Vector2(48, 0)
+	vp_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	vp_row.add_child(vp_title)
+	var vp_divider := VSeparator.new()
+	vp_row.add_child(vp_divider)
+	for faction in FACTION_ORDER:
+		var cell := VBoxContainer.new()
+		cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cell.add_theme_constant_override("separation", 0)
+		var faction_name := _label(str(FACTION_NAMES[faction]), 11, FACTION_COLORS[faction].lightened(0.35))
+		faction_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		cell.add_child(faction_name)
+		var value := _label("—", 18, TEXT)
+		value.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		value.tooltip_text = "%s 当前累计 VP" % str(FACTION_NAMES[faction])
+		cell.add_child(value)
+		vp_row.add_child(cell)
+		_vp_value_labels[faction] = value
 
 	# 选项卡
 	_tabs = TabContainer.new()
@@ -589,6 +618,7 @@ func _refresh() -> void:
 	if session == null:
 		return
 	_refresh_top()
+	_refresh_vp()
 	_refresh_situation()
 	_refresh_hand()
 	_refresh_log()
@@ -636,6 +666,15 @@ func _refresh_top() -> void:
 		for f in human_factions:
 			me.add_child(_label(str(FACTION_NAMES.get(str(f), str(f))), 11, FACTION_COLORS.get(str(f), TEXT).lightened(0.35)))
 		_top_left.add_child(me)
+
+func _refresh_vp() -> void:
+	if _vp_value_labels.is_empty():
+		return
+	for faction in FACTION_ORDER:
+		var value_label: Label = _vp_value_labels.get(faction)
+		if value_label == null:
+			continue
+		value_label.text = str(session.state.get_vp(faction))
 
 func _refresh_situation() -> void:
 	for c in _situation_box.get_children():
