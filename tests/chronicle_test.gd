@@ -35,6 +35,8 @@ func _new_session():
 	var s := Session.new()
 	s.chronicle.enabled = true
 	s.setup(1021)
+	while s.state.phase == "A":
+		s.choose(0)
 	check(s.chronicle.queue.size() == 2, "开局两张时事须分别通知")
 	s.chronicle.queue.clear()
 	return s
@@ -57,7 +59,7 @@ func _test_automatic() -> void:
 	for use in [0,1,2]:
 		var s = _new_session()
 		s._cur = "constitutionalist"
-		s.ai_factions = [s._cur]
+		s.ai_factions = [s._cur, "hebertist"]
 		s._cur_card = "early_bastille"
 		s.state.hands[s._cur] = [s._cur_card]
 		s._step_c_use()
@@ -97,6 +99,8 @@ func _test_replay() -> void:
 	var s = _new_session()
 	var reference := Session.new()
 	reference.setup(1021)
+	while reference.state.phase == "A":
+		reference.choose(0)
 	s.ai_factions = s.state.FACTION_IDS.duplicate()
 	reference.ai_factions = s.ai_factions
 	var steps := 0

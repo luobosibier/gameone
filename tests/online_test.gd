@@ -25,6 +25,12 @@ func _initialize() -> void:
 		check(room.apply("1",{"op":"seat","faction":Room.FACTIONS[i],"owner":owner,"rev":rev},0) == "","并发修改不同派别失败")
 	check(room.apply("2",{"op":"seat","faction":"royalist","owner":"1","rev":rev},0) != "","旧操作覆盖了新席位")
 	check(room.apply("3",{"op":"start","rev":room.rev},0) == "","旁观者没有开局权限")
+	while room.game.state.phase == "A":
+		var actor: String = room.slots[room.game.current_faction()]
+		if actor == "ai":
+			room.tick(room.ai_at)
+		else:
+			check(room.apply(actor,{"op":"choose","index":0,"rev":room.rev},0) == "", "时事选择未同步")
 	check(room.events.size()==2,"缺开局时事")
 	var cur := room.game.current_faction() as String
 	var pid: String = room.slots[cur]

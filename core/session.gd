@@ -7,7 +7,7 @@ extends RefCounted
 ##   * 主动方真交互选点（CHOOSE_TARGET）：事件/本命卡/人物能力/辩论胜者放点全部由玩家亲手选
 ##   * 议会支持：第 6 回合【热月政变表决】、辩论自选出战人物、当权派法令「抽 2 选 1 提案」
 ##   * 战争支持：当权派主动宣战、非王党资敌扣民心限制、推进轨=2 时王党【复辟政变】交互入口
-##   * 回合末支持：玩家自选保留 1 张隔夜手牌跨回合蓄谋 + 28 VP 声望压倒即时胜检查
+##   * 回合末支持：玩家自选保留 1 张隔夜手牌跨回合蓄谋 + 阶段记分后检查声望压倒
 
 const GameStateScript := preload("res://core/game_state.gd")
 const SeededRng := preload("res://core/seeded_rng.gd")
@@ -48,6 +48,7 @@ var victory_info: Dictionary = {}
 
 # ---------- 内部流程 ----------
 var _step := "SETUP"
+var _news_left := 0
 var _order: Array = []
 var _order_idx := 0
 var _passed: Dictionary = {}
@@ -56,6 +57,7 @@ var _usage: Dictionary = {}
 var _cur := ""
 var _cur_card := ""
 var _cur_ap := 0
+var _deferred_event := false
 var _target_queue: Array = []
 var _resume_step := "C_PICK"
 
@@ -99,6 +101,7 @@ func setup(p_seed: int = 20260905, p_players: int = 5, slots: Dictionary = {}) -
 	victory_info = {}
 	pending = {}
 	_target_queue = []
+	_deferred_event = false
 	_step = "ROUND_START"
 	var seats := "%d 人局" % p_players if slots.is_empty() else "%d 名玩家、%d 个 AI" % [player_count - ai_factions.size(), ai_factions.size()]
 	_add_log("对局开始：%s / 种子 %d / 规则 v3.0（轻量化非对称版）" % [seats, p_seed], "")
@@ -149,6 +152,10 @@ func _step_once() -> void:
 		"C_PICK": _step_c_pick()
 		"C_USE": _step_c_use()
 		"C_ACTION": _step_c_action()
+		"C_FINISH":
+			_after_card()
+			_advance_order()
+			_step = "C_PICK"
 		"CHOOSE_TARGET": _step_choose_target()
 		"D_SEATS": _step_d_seats()
 		"D_THERMIDOR": _step_d_thermidor()
@@ -173,19 +180,25 @@ func _step_round_start() -> void:
 		_finish()
 		return
 	state.phase = "A"
+	_news_left = 2
+	_cur_card = ""
 	_step = "A"
 
 func _step_a() -> void:
-	for i in range(2):
+	# 每次只结算一张，所有派别选完才翻下一张时事或进入补牌阶段。
+	if _news_left > 0:
+		_news_left -= 1
 		var cid: String = DeckManager.draw_neutral(state, rng)
 		if cid == "":
-			break
+			return
 		var card: Dictionary = CardData.all_cards().get(cid, {})
 		chronicle.begin(state, cid, "", "时事")
-		var res: Dictionary = CardExecutor.resolve_neutral(state, cid, state.ruling, rng)
+		var res: Dictionary = CardExecutor.resolve_neutral(state, cid, state.ruling, rng, true)
 		_add_log("时事【%s】：%s" % [str(card.get("name", cid)), str(res.get("log", ""))], "")
-		_apply_decisions(res.get("decisions", []), state.ruling, "B")
-		chronicle.finish(state)
+		_apply_decisions(res.get("decisions", []), state.ruling, "A")
+		if _target_queue.is_empty():
+			chronicle.finish(state)
+		return
 	state.phase = "B"
 	_step = "B"
 
@@ -258,10 +271,10 @@ func _step_c_use() -> void:
 		opts.append({"label": "★ 发动本命独门操作", "value": {"use": CardUse.EVENT}, "type": "use_event"})
 		opts.append({"label": "作为行动点（%d AP）" % total_ap, "value": {"use": CardUse.AP}, "type": "use_ap"})
 	else:
-		var owner := str(card.get("faction", "neutral"))
+		var owner := CardExecutor.ap_event_owner(state, _cur, _cur_card)
 		var warn := ""
-		if owner != _cur and owner != "neutral" and owner in state.FACTION_IDS:
-			warn = "［注意：将自动触发 %s 事件！］" % _fname(owner)
+		if owner != "":
+			warn = "［须触发%s事件，可选先后］" % _fname(owner)
 		var once_tag := "［★唯一历史事件·触发后移出本局］" if CardData.is_once(_cur_card) else ""
 		opts.append({"label": "作为行动点（%d AP）%s" % [total_ap, warn], "value": {"use": CardUse.AP}, "type": "use_ap"})
 		opts.append({"label": "作为历史事件结算%s" % once_tag, "value": {"use": CardUse.EVENT}, "type": "use_event"})
@@ -284,10 +297,41 @@ func _step_c_use() -> void:
 	_set_pending("pick_use", _cur, "%s：如何打出【%s】？" % [_fname(_cur), str(card.get("name", _cur_card))], opts, str(card.get("text", "")))
 	pending["card"] = _cur_card
 
+const ORDER_REPLIES := {
+	"early_bastille": ["让巴黎人自己做主！", "先让街头冷静一下。"],
+	"early_human_rights": ["把宣言读给人民听！", "墨迹还没干呢。"],
+	"mid_louis_trial": ["请公会作出裁决。", "辩护人还没说完。"],
+	"mid_war_on_austria": ["擂响战鼓！", "给外交官一点时间。"],
+	"mid_queen_trial": ["让法庭开庭吧。", "传唤下一位证人。"],
+	"mid_republic_declared": ["共和国万岁！", "议程上还有一件事。"],
+	"late_prairial_law": ["交给革命法庭吧。", "法案还得再读一遍。"],
+}
+
+func _choose_event_order(owner: String) -> void:
+	var card: Dictionary = CardData.all_cards()[_cur_card]
+	var ap := int(card.ap) + Factions.query_modifiers(state, "first_ap_bonus", _cur)
+	var replies: Array = ORDER_REPLIES.get(_cur_card, ["让他们得偿所愿", "他们需要等待"])
+	var opts := [
+		{"label": replies[0], "value": {"defer": false},
+		 "hint": "先由%s结算【%s】，再由%s使用 %d AP。" % [_fname(owner), card.name, _fname(_cur), ap]},
+		{"label": replies[1], "value": {"defer": true},
+		 "hint": "%s先使用 %d AP。点数用完或主动结束后，由%s按届时的局势结算【%s】。" % [_fname(_cur), ap, _fname(owner), card.name]},
+	]
+	_set_pending("event_order", _cur, "【%s】何时触发？" % card.name, opts, card.text)
+	pending["card"] = _cur_card
+
 func _step_c_action() -> void:
 	if _cur_ap <= 0:
-		_advance_order()
-		_step = "C_PICK"
+		_step = "C_FINISH"
+		if _deferred_event:
+			_deferred_event = false
+			var owner := CardExecutor.get_faction(_cur_card)
+			chronicle.begin(state, _cur_card, _cur, "行动后触发", true)
+			var res := CardExecutor.play_event(state, _cur, _cur_card, rng, _is_human_turn(owner), true)
+			_add_log("行动结束，触发【%s】：%s" % [CardData.all_cards()[_cur_card].name, res.log], _cur)
+			_apply_decisions(res.decisions, owner, "C_FINISH")
+			if _target_queue.is_empty():
+				chronicle.finish(state)
 		return
 	var opts: Array = []
 	for o in ActionMenu.options_for_ap(state, _cur, _usage, _cur_ap):
@@ -327,7 +371,8 @@ func _step_c_action() -> void:
 		})
 
 	opts.append({"label": "结束本次行动（剩余 %d AP 作废）" % _cur_ap, "value": {"end": true}, "type": "end"})
-	_set_pending("action", _cur, "%s：剩余 %d AP" % [_fname(_cur), _cur_ap], opts)
+	var reminder := "　·　结束后触发【%s】" % CardData.all_cards()[_cur_card].name if _deferred_event else ""
+	_set_pending("action", _cur, "%s：剩余 %d AP%s" % [_fname(_cur), _cur_ap, reminder], opts)
 
 # =====================================================================
 # 真交互目标选择（CHOOSE_TARGET）
@@ -338,19 +383,21 @@ func _step_choose_target() -> void:
 		return
 	var req: Dictionary = _target_queue[0]
 	var actor := str(req.get("faction", _cur))
+	var chooser := str(req.get("chooser", actor))
 	var rtype := str(req.get("type", ""))
 	var prompt := str(req.get("prompt", "请选择目标"))
 	var opts: Array = []
 
 	match rtype:
 		"pick_area_place", "pick_area_shield", "pick_area_commissar", "pick_area_convert", "pick_area_journee":
+			var beneficiary := "己方" if actor == chooser else _fname(actor)
 			for raw in req.get("areas", []):
 				var a := str(raw)
 				var own_n: int = state.influence_in(a, actor)
 				var ctrl := AreaControl.control_of(state, a)
 				var ctrl_txt := ("控制：" + _fname(ctrl)) if ctrl != "" else "争夺中"
 				opts.append({
-					"label": "%s（己方 %d ｜ %s）" % [_aname(a), own_n, ctrl_txt],
+					"label": "%s（%s %d ｜ %s）" % [_aname(a), beneficiary, own_n, ctrl_txt],
 					"value": {"target_area": a},
 					"type": rtype,
 					"area": a,
@@ -379,7 +426,12 @@ func _step_choose_target() -> void:
 		if _target_queue.is_empty():
 			chronicle.finish(state)
 		return
-	_set_pending("choose_target", actor, "%s：%s" % [_fname(actor), prompt], opts)
+	var detail := ""
+	if _resume_step in ["C_ACTION", "C_FINISH"] and chooser != _cur:
+		var card: Dictionary = CardData.all_cards()[_cur_card]
+		prompt = "%s打出【%s】· %s" % [_fname(_cur), card.name, prompt]
+		detail = card.text
+	_set_pending("choose_target", chooser, "%s：%s" % [_fname(chooser), prompt], opts, detail)
 
 # =====================================================================
 # D 议会阶段（含热月政变表决 + 选人辩论 + 法令抽 2 选 1）
@@ -669,7 +721,7 @@ func _step_e_restoration() -> void:
 	])
 
 # =====================================================================
-# F 回合末阶段（隔夜留 1 牌 + 记分 + 28 VP 声望压倒即胜）
+# F 回合末阶段（隔夜留 1 牌 + 记分 + 声望压倒即胜）
 # =====================================================================
 func _begin_phase_f() -> void:
 	state.phase = "F"
@@ -756,11 +808,17 @@ func _apply(p: Dictionary, opt: Dictionary) -> void:
 				_step = "C_USE"
 
 		"pick_use":
+			var owner := CardExecutor.ap_event_owner(state, _cur, _cur_card)
 			if v.has("back"):
 				_cur_card = ""
 				_step = "C_PICK"
+			elif v.use == CardUse.AP and _is_human_turn(_cur) and owner != "":
+				_choose_event_order(owner)
 			else:
 				_play_card(int(v.get("use", CardUse.AP)), str(v.get("scholar", "")))
+
+		"event_order":
+			_play_card(CardUse.AP, "", v.defer)
 
 		"action":
 			_do_action(v)
@@ -895,30 +953,29 @@ func _apply(p: Dictionary, opt: Dictionary) -> void:
 # =====================================================================
 # 行动与交互目标执行细节
 # =====================================================================
-func _play_card(use: int, scholar_id := "") -> void:
+func _play_card(use: int, scholar_id := "", defer_event := false) -> void:
 	_plays[_cur] = int(_plays.get(_cur, 0)) + 1
-	var interactive := _is_human_turn(_cur)
+	var owner := CardExecutor.ap_event_owner(state, _cur, _cur_card)
+	var executor := CardExecutor.event_executor(state, _cur, _cur_card)
+	var interactive := _is_human_turn(executor)
 	match use:
 		CardUse.AP:
-			var owner := CardExecutor.get_faction(_cur_card)
-			if owner != _cur and owner in state.FACTION_IDS and not CardData.is_home(_cur_card):
+			_deferred_event = defer_event and owner != ""
+			if owner != "" and not _deferred_event:
 				chronicle.begin(state, _cur_card, _cur, "行动点触发")
-			var res: Dictionary = CardExecutor.play_for_ap(state, _cur, _cur_card, rng, interactive)
+			var res: Dictionary = CardExecutor.play_for_ap(state, _cur, _cur_card, rng, interactive, _deferred_event)
 			_cur_ap = int(res.get("ap", 0))
 			chronicle.describe("%s获得 %d AP，触发他派事件" % [_fname(_cur), _cur_ap])
 			_add_log(str(res.get("log", "")), _cur)
-			_apply_decisions(res.get("decisions", []), _cur, "C_ACTION")
+			_apply_decisions(res.get("decisions", []), executor, "C_ACTION")
 			if _target_queue.is_empty():
 				_step = "C_ACTION"
 		CardUse.EVENT:
 			chronicle.begin(state, _cur_card, _cur, "本命事件" if CardData.is_home(_cur_card) else "历史事件")
 			var res2: Dictionary = CardExecutor.play_event(state, _cur, _cur_card, rng, interactive)
 			_add_log("%s 发动【%s】：%s" % [_fname(_cur), str(CardData.all_cards().get(_cur_card, {}).get("name", _cur_card)), str(res2.get("log", ""))], _cur)
-			_after_card()
-			_advance_order()
-			_apply_decisions(res2.get("decisions", []), _cur, "C_PICK")
-			if _target_queue.is_empty():
-				_step = "C_PICK"
+			_step = "C_FINISH"
+			_apply_decisions(res2.get("decisions", []), executor, "C_FINISH")
 		CardUse.PLOT:
 			if not _usage.has("plot"):
 				_usage["plot"] = {}
@@ -943,9 +1000,8 @@ func _play_card(use: int, scholar_id := "") -> void:
 
 func _do_action(v: Dictionary) -> void:
 	if v.has("end"):
-		_after_card()
-		_advance_order()
-		_step = "C_PICK"
+		_cur_ap = 0
+		_step = "C_ACTION"
 		return
 	if v.has("faction_skill"):
 		var sk := str(v.get("faction_skill", ""))

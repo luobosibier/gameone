@@ -60,10 +60,18 @@ func _run() -> void:
 	check(a._slots == c._slots and a._slots==b._slots,"排座失步")
 	c._start_button.pressed.emit()
 	await wait_until(func(): return views.all(func(v): return v.session != null))
+	while a.session.state.phase == "A":
+		var opening_rev: int = a._net.rev
+		for ui in views:
+			while ui._chronicle.visible:
+				ui._chronicle._accept.pressed.emit()
+			if ui.session.pending.kind == "choose_target":
+				ui._on_option_pressed(0)
+		await wait_until(func(): return views.all(func(v): return v._net.rev > opening_rev))
 	for ui in views:
-		check(ui._chronicle.visible and ui.session.chronicle.queue.size()==1,"开局纪事未同步")
-		ui._chronicle._accept.pressed.emit()
-		ui._chronicle._accept.pressed.emit()
+		check(ui._chronicle.visible,"开局纪事未同步")
+		while ui._chronicle.visible:
+			ui._chronicle._accept.pressed.emit()
 	check(views.all(func(v): return not v._chronicle.visible),"纪事确认出错")
 	for i in range(8):
 		print("move ",i)
@@ -71,7 +79,7 @@ func _run() -> void:
 		var fac: String = a.session.current_faction()
 		var owner: String = a._slots[fac]
 		for ui in views:
-			while ui._chronicle.visible:
+			while ui._chronicle.visible and not ui._chronicle.choosing_order():
 				ui._chronicle._accept.pressed.emit()
 			check(ui._ai_timer.is_stopped(),"客户端不应推进 AI")
 			check(ui.session.current_faction()==fac and ui.session.state.vp==a.session.state.vp,"客户端状态不同步")
@@ -80,6 +88,9 @@ func _run() -> void:
 				continue
 			if ui.session.pending.kind == "pick_card":
 				ui._on_card_pressed(0)
+			elif ui.session.pending.kind == "event_order":
+				check(ui._chronicle.choosing_order(),"联机缺少事件顺序弹窗")
+				ui._chronicle._actions.get_child(1).pressed.emit()
 			else:
 				ui._on_option_pressed(0)
 			check(ui._net.busy,"选择后没有等待回执")

@@ -6,7 +6,7 @@ extends RefCounted
 ##    的主动效果，都会通过 decisions 返回交互请求（pick_area_place / pick_area_convert /
 ##    pick_area_shield / pick_area_commissar / pick_opponent_purge / pick_faction_deal / pick_branch），
 ##    由 Session 挂起让玩家亲手点击地图或选项完成。
-##  * 当 interactive == false（AI / 他派被动触发 / 无头批量测试）时，自动采用高收益启发式原地结算。
+##  * 当 interactive == false（AI / 无头批量测试）时，自动采用高收益启发式原地结算。
 
 const Factions := preload("res://core/factions.gd")
 const AreaControl := preload("res://core/area_control.gd")
@@ -294,21 +294,18 @@ static func home_constitutionalist_back(state, _params, ctx) -> Dictionary:
 
 static func home_girondin_front(state, _params, ctx) -> Dictionary:
 	state.interference = clampi(state.interference + 1, 0, 8)
+	_add_pop(state, "girondin", 1)
 	var war_txt := ""
 	if not state.war.get("at_war", false) and state.round >= 3:
 		Factions.add_modifier(state, "home_brissot_crusade", "war_threshold", 2, "", "", "turn")
 		var det: Dictionary = War.determine_war_start(state, ctx.get("rng", null))
 		if det.get("started", false):
 			var gained: int = state.award_milestone_vp("girondin", 1)
-			_add_pop(state, "girondin", 1)
-			war_txt = "；十字军点燃对外战争！吉伦特 +1 民心、+%d VP" % gained
+			war_txt = "，革命战争爆发，吉伦特 +%d VP" % gained
 		else:
-			war_txt = "；开战鼓动判定未过（本回合开战阈值保持 +2）"
-	else:
-		_add_pop(state, "girondin", 1)
-		war_txt = "；外省主战舆论高涨（+1 民心）"
+			war_txt = "，%s（本回合开战阈值保持 +2）" % det.log
 	return _place_choice(state, "girondin", Array(state.REGIONS.keys()), 1, 1, ctx,
-		"吉伦特发动【布里索革命十字军】干涉 +1%s" % war_txt)
+		"吉伦特发动【布里索革命十字军】干涉 +1，民心 +1%s" % war_txt)
 
 static func home_girondin_back(state, _params, ctx) -> Dictionary:
 	state.federalist_autonomy = true
@@ -356,6 +353,12 @@ static func home_jacobin_back(state, _params, ctx) -> Dictionary:
 
 static func home_hebertist_front(state, _params, ctx) -> Dictionary:
 	var districts := Array(state.DISTRICTS.keys())
+	# 护盾使转化无效，不能据此把已有对手的区域当成空区。
+	if state.paris_shield != "":
+		for f in state.FACTION_IDS:
+			if f != "hebertist" and state.influence_in(state.paris_shield, f) > 0:
+				districts.erase(state.paris_shield)
+				break
 	if _is_interactive(ctx):
 		return _ret("埃贝尔发动【杜歇老爹的街头怒火】（请选择爆发的巴黎区）", [{
 			"type": "pick_area_convert",
@@ -396,11 +399,12 @@ static func resolve_hebertist_journee_after_place(state, pick: String) -> Dictio
 	var txt := "埃贝尔在 %s +1" % _aname(state, pick)
 	if AreaControl.paris_majority_holder(state) == "hebertist":
 		Factions.add_modifier(state, "home_journee_bayonets", "virtual_seats", 5, "hebertist", "", "turn")
-		if state.ruling != "" and state.ruling != "hebertist":
+		if state.ruling != "" and state.ruling != "hebertist" and state.get_popularity(state.ruling) > 0:
 			_add_pop(state, state.ruling, -1)
+			txt += "，%s民心 -1" % _fname(state, state.ruling)
 		_add_pop(state, "hebertist", 1)
 		var gained: int = state.award_milestone_vp("hebertist", 2)
-		txt += "；持巴黎多数发动【武装围困国民公会】：当权 -1 民心、埃贝尔 +1 民心、+%d VP、本回合 +5 街头刺刀票！" % gained
+		txt += "，埃贝尔持巴黎多数，+1 民心、+%d VP、本回合 +5 街头刺刀票！" % gained
 	return _ret(txt)
 
 # =====================================================================
@@ -437,11 +441,13 @@ static func news_paris_riot(state, _params, _ctx) -> Dictionary:
 			vp_txt = "；埃贝尔获街头里程碑 +%d VP" % g
 	return _ret("巴黎市民骚乱：本回合全派巴黎铺设费用 -1，当权派辩论 -1%s" % vp_txt)
 
-static func news_good_harvest(state, _params, _ctx) -> Dictionary:
+static func news_good_harvest(state, _params, ctx) -> Dictionary:
+	var decisions := []
 	for f in state.FACTION_IDS:
-		var pick := _pick_best_place_area(state, f, ["west", "center", "southwest"])
-		_place_influence(state, pick, f, 1)
-	return _ret("外省丰收：五派各在西部/中部/西南 +1 影响")
+		var res := _place_choice(state, f, ["west", "center", "southwest"], 1, 1, ctx, "外省丰收",
+			[], {"prompt": "【外省丰收】请选择一个外省增加 1 点影响"})
+		decisions.append_array(res.decisions)
+	return _ret("外省丰收：五派各在西部、中部或西南选择一处 +1 影响", decisions)
 
 static func news_assignat_inflation(state, _params, _ctx) -> Dictionary:
 	Factions.add_modifier(state, "news_assignat_hand", "hand_limit_mod", -1, "all", "", "turn")
@@ -504,9 +510,9 @@ static func add_national_strength_mod(state, params, _ctx) -> Dictionary:
 	return _ret("国力修正 %+d" % n)
 
 static func decree_conscription_v3(state, _params, _ctx) -> Dictionary:
-	state.national_strength_mod += 2
+	Factions.add_modifier(state, "decree_conscription", "temp_ns_mod", 2, "all")
 	_place_influence(state, "west", "royalist", 1)
-	return _ret("征兵三十万：国力永久 +2，但西部激起王党反抗 +1")
+	return _ret("征兵三十万：法令有效期间国力 +2，王党立即在西部 +1")
 
 static func decree_price_cap(state, _params, _ctx) -> Dictionary:
 	Factions.add_modifier(state, "decree_price_cap", "decree_pop_ruling", 1, "all")
@@ -516,7 +522,7 @@ static func decree_price_cap(state, _params, _ctx) -> Dictionary:
 static func decree_suspects(state, _params, _ctx) -> Dictionary:
 	state.add_terror(1)
 	Factions.add_modifier(state, "decree_suspects", "decree_discard_after_parliament", 1, "all")
-	return _ret("嫌疑犯法令：恐怖轨 +1（当前 %d/5），每回合议会后当权派可迫使对手弃 1 牌" % state.terror)
+	return _ret("嫌疑犯法令：恐怖轨 +1（当前 %d/5），法令有效期间每次有法令通过，手牌最多的非当权派自动弃 1 牌" % state.terror)
 
 static func decree_press_freedom(state, _params, _ctx) -> Dictionary:
 	var decisions := []
@@ -714,8 +720,10 @@ static func early_bastille(state, params, ctx) -> Dictionary:
 	var playing := str(ctx.get("playing_faction", _ctx_faction(params, ctx)))
 	var removed := _remove_influence(state, "paris_tuileries", "royalist", 99)
 	_place_influence(state, "paris_saint_antoine", "hebertist", 1)
+	# 埃贝尔派选择区域，但卡面指定由出牌派获得这点影响。
 	return _place_choice(state, playing, Array(state.DISTRICTS.keys()), 1, 1, ctx,
-		"攻占巴士底狱：王宫区清除王党 %d 点，埃贝尔圣安托万 +1" % removed)
+		"攻占巴士底狱：王宫区清除王党 %d 点，埃贝尔圣安托万 +1" % removed, [],
+		{"chooser": "hebertist", "prompt": "为出牌的%s选择一个巴黎区，放置其 1 点影响" % _fname(state, playing)})
 
 static func early_women_march(state, _params, _ctx) -> Dictionary:
 	var moved := 0
@@ -782,7 +790,7 @@ static func mid_vendee_rebellion(state, _params, ctx) -> Dictionary:
 static func mid_coblenz_exiles(state, _params, ctx) -> Dictionary:
 	state.interference = clampi(state.interference + 1, 0, 8)
 	if _is_interactive(ctx):
-		return _ret("科布伦茨流亡军集结：干涉轨 +1（请二选一）", [{
+		return _ret("科布伦茨流亡军集结：干涉轨 +1（请选择一项支援）", [{
 			"type": "pick_branch",
 			"faction": "royalist",
 			"prompt": "科布伦茨流亡军：请选择支援方式",
@@ -978,13 +986,12 @@ static func late_louis17_royalists(state, _params, _ctx) -> Dictionary:
 	return _ret("维罗纳宣言：王党 +2 民心、+%d VP，复辟政变判定永久 +2" % g)
 
 static func late_white_terror_list(state, _params, ctx) -> Dictionary:
+	var removed := 0
 	for area in ["west", "center", "southeast"]:
-		var hit := _hit_strongest_opponent(state, area, "royalist")
-		if not hit.is_empty():
-			_hit_strongest_opponent(state, area, "royalist")
-			break
+		while removed < 2 and not _hit_strongest_opponent(state, area, "royalist").is_empty():
+			removed += 1
 	return _place_choice(state, "royalist", ["west", "center", "southeast"], 1, 1, ctx,
-		"白色恐怖清算：王党清除外省对手")
+		"白色恐怖清算：王党共移除 %d 点对手影响" % removed)
 
 static func late_chouan_v3(state, _params, _ctx) -> Dictionary:
 	_place_influence(state, "west", "royalist", 2)
@@ -1003,7 +1010,7 @@ static func late_plain_turns_v3(state, _params, _ctx) -> Dictionary:
 static func late_thermidor_connection(state, _params, ctx) -> Dictionary:
 	Factions.add_modifier(state, "late_thermidor_connection", "debate", -2, state.ruling, "", "next_round")
 	return _place_choice(state, "constitutionalist", Array(state.DISTRICTS.keys()), 1, 1, ctx,
-		"热月密约：当权派下回合辩论 -2，立宪抽 1 牌", [{"type": "draw", "faction": "constitutionalist", "n": 1}])
+		"热月密约：%s从现在到下回合末辩论 -2，立宪抽 1 牌" % _fname(state, state.ruling), [{"type": "draw", "faction": "constitutionalist", "n": 1}])
 
 static func late_guard_remnant_v3(state, _params, ctx) -> Dictionary:
 	var districts := Array(state.DISTRICTS.keys())

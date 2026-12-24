@@ -4,6 +4,7 @@ extends SceneTree
 const Session := preload("res://core/session.gd")
 const DeckManager := preload("res://core/cards/deck_manager.gd")
 const CardData := preload("res://core/cards/card_data.gd")
+const ChronicleTexts := preload("res://scenes/chronicle_text.gd")
 const CardEffects := preload("res://core/cards/card_effects.gd")
 const Factions := preload("res://core/factions.gd")
 const Parliament := preload("res://core/parliament/parliament.gd")
@@ -40,6 +41,8 @@ func _run() -> void:
 func _test_undo_pick_card_and_debater() -> void:
 	var ses := Session.new()
 	ses.setup(20261222, 5)
+	while ses.state.phase == "A":
+		ses.choose(0)
 	check(ses.pending.kind == "pick_card", "开局应处于 pick_card")
 	var snap_before: Dictionary = ses.state.snapshot()
 	var card_count_before: int = ses.pending.options.size()
@@ -94,6 +97,8 @@ func _test_royal_veto_disabled_after_monarchy_abolished() -> void:
 func _test_thermidor_targets_incumbent_ruling() -> void:
 	var ses := Session.new()
 	ses.setup(20261223, 5)
+	while ses.state.phase == "A":
+		ses.choose(0)
 	ses.state.round = 6
 	ses.state.terror = 4
 	ses.state.ruling = "girondin"
@@ -133,6 +138,8 @@ func _test_human_interactive_parity() -> void:
 	# 1) 埃贝尔初期本命真人路径夺控应给 +1 VP 与 +1 民心
 	var ses := Session.new()
 	ses.setup(20261225, 5)
+	while ses.state.phase == "A":
+		ses.choose(0)
 	ses.ai_factions = []
 	ses.state.set_influence("paris_saint_germain", "hebertist", 0)
 	ses.state.set_influence("paris_saint_germain", "royalist", 0)
@@ -181,8 +188,18 @@ func _test_ui_popularity_and_encyclopedia() -> void:
 
 	# 百科完整性与跳转
 	check(ui._encyclopedia.entry_count() >= 135, "革命百科条目数量偏少: %d" % ui._encyclopedia.entry_count())
-	for cid in CardData.all_cards().keys():
-		check(ui._encyclopedia.has_entry(str(cid)), "百科缺失卡牌条目: " + str(cid))
+	var entries: Dictionary = ui._encyclopedia._entries
+	var cards := CardData.all_cards()
+	for cid in cards:
+		var entry: Dictionary = entries.get(cid, {})
+		check(str(entry.get("rules", "")).ends_with("【实际效果】\n" + str(cards[cid].text)), "百科效果与卡面不符: " + str(cid))
+		check(ChronicleTexts.STORIES.has(cid) and entry.get("story") == ChronicleTexts.STORIES[cid][2], "百科历史与纪事不符: " + str(cid))
+	for eid in entries:
+		for rel in entries[eid].related:
+			check(entries.has(rel), "无效的百科链接: %s → %s" % [eid, rel])
+	for topic in ["concept_event_order", "concept_news", "concept_decrees"]:
+		ui._open_encyclopedia(topic)
+		check(ui._encyclopedia._current_id == topic and ui._encyclopedia._story_heading.text == "结算示例", "机制词条或示例缺失: " + topic)
 	for f in ui.FACTION_ORDER:
 		check(ui._encyclopedia.has_entry(f), "百科缺失派系条目: " + f)
 		for pid in ui.session.state.FACTION_PERSONS[f]:
@@ -190,6 +207,7 @@ func _test_ui_popularity_and_encyclopedia() -> void:
 	ui._open_encyclopedia("robespierre")
 	await process_frame
 	check(ui._encyclopedia.visible and ui._encyclopedia._current_id == "robespierre", "未能直达罗伯斯庇尔百科")
+	check(ui._encyclopedia._story_heading.text == "历史背景", "切回人物条目时未恢复历史背景标题")
 	ui._encyclopedia._on_meta_clicked("concept_popularity")
 	await process_frame
 	check(ui._encyclopedia._current_id == "concept_popularity" and not ui._encyclopedia._back_btn.disabled, "百科内链跳转或历史栈失败")

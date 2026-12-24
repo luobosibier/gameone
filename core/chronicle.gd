@@ -18,7 +18,7 @@ func cancel() -> void:
 	_entry = {}
 	_before = {}
 
-func begin(state, id: String, actor: String, kind: String) -> void:
+func begin(state, id: String, actor: String, kind: String, card_already_played := false) -> void:
 	if not enabled or id == "":
 		return
 	_before = _public_values(state)
@@ -27,7 +27,7 @@ func begin(state, id: String, actor: String, kind: String) -> void:
 	if not card.is_empty():
 		_entry.title = str(card.name).replace("【本命】", "").replace("【本命·进化】", "").trim_prefix("★")
 		_entry.owner = card.faction
-		if card.era in ["early", "mid", "late"]:
+		if not card_already_played and card.era in ["early", "mid", "late"]:
 			# 打出的那一张不计作额外弃牌。
 			_before.hands[actor] -= 1
 	elif kind == "人物行动":

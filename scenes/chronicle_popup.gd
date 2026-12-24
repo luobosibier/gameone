@@ -1,6 +1,7 @@
 extends CanvasLayer
 ## 结算结果由 Session 提供，历史故事不参与规则或随机数生成。
 signal confirmed
+signal order_chosen(index: int)
 signal encyclopedia_requested(entry_id: String)
 const Texts := preload("res://scenes/chronicle_text.gd")
 const Art := preload("res://scenes/chronicle_art.gd")
@@ -20,6 +21,10 @@ var _effect := RichTextLabel.new()
 var _accent := RegEx.new()
 var _actions := VBoxContainer.new()
 var _accept := Button.new()
+var _order_options: Array = []
+var _card_effect := ""
+var _tip_button: Button
+var _tip_title: Label
 var _wiki_btn := Button.new()
 var _current_entry_id := ""
 var _tip := PanelContainer.new()
@@ -140,13 +145,17 @@ func _page_input(event: InputEvent) -> void:
 	_page.accept_event()
 
 func _build_actions() -> void:
-	# 对局已结算。右下的纵向按钮区目前只负责确认。
 	_actions.size.x = WIDTH - 308
 	_actions.add_theme_constant_override("separation",8)
 	_page.add_child(_actions)
-	_accept.custom_minimum_size.y = 46
-	_accept.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	_accept.add_theme_font_size_override("font_size",17)
+	_setup_button(_accept)
+	_actions.add_child(_accept)
+	_hint = _label(_page,Rect2(278,0,_actions.size.x,24),13,Color("#694827"),true)
+
+func _setup_button(button: Button) -> void:
+	button.custom_minimum_size.y = 46
+	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	button.add_theme_font_size_override("font_size",17)
 	for kind in ["normal","hover","pressed","focus"]:
 		var style := StyleBoxFlat.new()
 		style.set_corner_radius_all(2)
@@ -158,26 +167,25 @@ func _build_actions() -> void:
 			style.shadow_size = 4
 			style.shadow_offset = Vector2(0,2)
 			style.shadow_color = Color("#251b1199")
-		_accept.add_theme_stylebox_override(kind,style)
-	_accept.draw.connect(_draw_bevel)
-	_accept.add_theme_color_override("font_color",CREAM)
-	_accept.add_theme_color_override("font_hover_color",Color.WHITE)
-	_accept.add_theme_color_override("font_focus_color",CREAM)
-	_accept.add_theme_color_override("font_outline_color",Color("#1c1c16"))
-	_accept.add_theme_constant_override("outline_size",3)
-	_accept.mouse_entered.connect(_show_effects)
-	_accept.mouse_exited.connect(_tip.hide)
-	_accept.gui_input.connect(_button_input)
-	_accept.pressed.connect(_confirm)
-	_actions.add_child(_accept)
-	_hint = _label(_page,Rect2(278,0,_actions.size.x,24),13,Color("#694827"),true)
+		button.add_theme_stylebox_override(kind,style)
+	button.draw.connect(_draw_bevel.bind(button))
+	button.add_theme_color_override("font_color",CREAM)
+	button.add_theme_color_override("font_hover_color",Color.WHITE)
+	button.add_theme_color_override("font_focus_color",CREAM)
+	button.add_theme_color_override("font_outline_color",Color("#1c1c16"))
+	button.add_theme_constant_override("outline_size",3)
+	button.mouse_entered.connect(_show_effects.bind(button))
+	button.mouse_exited.connect(_tip.hide)
+	button.gui_input.connect(_button_input.bind(button))
+	button.pressed.connect(_confirm.bind(button))
+	button.item_rect_changed.connect(_position_tip)
 
-func _draw_bevel() -> void:
-	var box := Rect2(Vector2.ZERO,_accept.size).grow(-3)
-	_accept.draw_rect(box,Color("#bb9b60"),false,1)
-	_accept.draw_rect(Rect2(box.position,Vector2(box.size.x,box.size.y*.45)),Color("#fff3cd0d"))
-	for x in [16, _accept.size.x-16]:
-		_accept.draw_circle(Vector2(x,_accept.size.y/2),2,Color("#d1b677"),true,-1,true)
+func _draw_bevel(button: Button) -> void:
+	var box := Rect2(Vector2.ZERO,button.size).grow(-3)
+	button.draw_rect(box,Color("#bb9b60"),false,1)
+	button.draw_rect(Rect2(box.position,Vector2(box.size.x,box.size.y*.45)),Color("#fff3cd0d"))
+	for x in [16, button.size.x-16]:
+		button.draw_circle(Vector2(x,button.size.y/2),2,Color("#d1b677"),true,-1,true)
 
 func _build_tip() -> void:
 	# 与纸页同级，提示可伸出纸边。子控件均不抢夺按钮的悬停。
@@ -197,7 +205,7 @@ func _build_tip() -> void:
 	details.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	details.add_theme_constant_override("separation",7)
 	_tip.add_child(details)
-	_label(details,Rect2(),15,GOLD).text = "本次结算"
+	_tip_title = _label(details,Rect2(),15,GOLD)
 	_effect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_effect.custom_minimum_size.x = TIP_WIDTH - 28
 	_effect.size.x = _effect.custom_minimum_size.x
@@ -210,7 +218,6 @@ func _build_tip() -> void:
 	details.add_child(_effect)
 	_tip.visibility_changed.connect(func(): _hint.visible = not _tip.visible)
 	_tip.resized.connect(_position_tip)
-	_accept.item_rect_changed.connect(_position_tip)
 	_page.item_rect_changed.connect(_position_tip)
 	_tip.hide()
 
@@ -231,7 +238,23 @@ func _set_effects(value: String) -> void:
 		start = hit.get_end()
 	_effect.add_text(value.substr(start))
 
-func present(entry: Dictionary, remaining: int, bell_volume: float) -> void:
+func choosing_order() -> bool:
+	return visible and not _order_options.is_empty()
+
+func present_order(p: Dictionary, card: Dictionary, round_no: int) -> void:
+	var entry := {"id": p.card, "actor": p.faction, "owner": card.faction, "round": round_no,
+		"title": card.name.trim_prefix("★"), "kind": "决定先后", "effect": p.detail}
+	present(entry, 0, 0, p.options)
+
+func present(entry: Dictionary, remaining: int, bell_volume: float, order_options: Array = []) -> void:
+	_order_options = order_options
+	_card_effect = entry.effect
+	var choosing := not _order_options.is_empty()
+	_tip_title.text = "结算顺序" if choosing else "本次结算"
+	while _actions.get_child_count() > 1:
+		var old := _actions.get_child(1)
+		_actions.remove_child(old)
+		old.queue_free()
 	var id: String = entry.id
 	_current_entry_id = id
 	var story: Array = Texts.STORIES[id]
@@ -249,7 +272,7 @@ func present(entry: Dictionary, remaining: int, bell_volume: float) -> void:
 	_art.plate = plate
 	_art.queue_redraw()
 	_tip.hide()
-	_hint.text = "悬停查看结算"
+	_hint.text = "悬停查看结算顺序" if choosing else "悬停查看结算"
 	if remaining > 0:
 		_hint.text += "　·　另有 %d 则" % remaining
 	var who: String = State.FACTION_NAMES.get(entry.actor,"全国时事")
@@ -274,31 +297,44 @@ func present(entry: Dictionary, remaining: int, bell_volume: float) -> void:
 	var footer_y := TEXT_TOP + maxf(72,_body.size.y)
 	_page.size = Vector2(WIDTH,footer_y + FOOTER)
 	_place_page()
-	_actions.position = Vector2(278,footer_y+48)
-	_hint.position.y = _actions.position.y + 54
-	_accept.text = story[3]
-	_set_effects(entry.effect)
+	_actions.position = Vector2(278,footer_y + (30 if choosing else 48))
+	_tip_button = _accept
+	if choosing:
+		var later := Button.new()
+		_setup_button(later)
+		_actions.add_child(later)
+		_accept.text = order_options[0].label
+		later.text = order_options[1].label
+	else:
+		_accept.text = story[3]
+		_set_effects(entry.effect)
+	_hint.position.y = _actions.position.y + 54 * _actions.get_child_count()
 	show()
 	_accept.grab_focus()
 	if bell_volume > 0 and DisplayServer.get_name() != "headless":
 		_bell.volume_db = linear_to_db(bell_volume/100.0) - 3.0
 		_bell.play()
 
-func _button_input(event: InputEvent) -> void:
+func _button_input(event: InputEvent, button: Button) -> void:
 	# 连续两页共用同一按钮，鼠标可能并未移出。
 	if event is InputEventMouseMotion:
-		_show_effects()
+		_show_effects(button)
 
-func _show_effects() -> void:
-	if not _tip.visible and not _dragging:
+func _show_effects(button: Button) -> void:
+	if visible and not _dragging and (not _tip.visible or button != _tip_button):
+		_tip_button = button
+		if choosing_order():
+			_set_effects(_order_options[button.get_index()].hint + "\n\n" + _card_effect)
 		_tip.show()
 		_tip.reset_size()
 		_position_tip()
 
 func _position_tip() -> void:
-	if not _tip.visible:
+	if not visible or not _tip.visible:
 		return
-	var button := _accept.get_global_rect()
+	var button := _tip_button.get_global_rect()
+	if choosing_order():
+		button = button.merge(_actions.get_global_rect())
 	var limit := get_viewport().get_visible_rect().end - Vector2(12,12)
 	var pos := Vector2(button.get_center().x + 24,button.end.y + 6)
 	if pos.y + _tip.size.y > limit.y:
@@ -314,7 +350,13 @@ func dismiss() -> void:
 	hide()
 	_tip.hide()
 
-func _confirm() -> void:
+func _confirm(button: Button) -> void:
+	if not visible:
+		return
+	var choosing := choosing_order()
 	hide()
 	_tip.hide()
-	confirmed.emit()
+	if choosing:
+		order_chosen.emit(button.get_index())
+	else:
+		confirmed.emit()
