@@ -117,6 +117,9 @@ func _run() -> void:
 			ui._ai_step()
 		elif ui.session.pending.kind == "pick_card":
 			ui._on_card_pressed(0)
+		elif ui.session.pending.kind == "event_order":
+			check(ui._chronicle.choosing_order(), "真人缺少事件顺序弹窗")
+			ui._chronicle._actions.get_child(steps % 2).pressed.emit()
 		else:
 			ui._on_option_pressed(0)
 		steps += 1
@@ -147,6 +150,11 @@ func _run() -> void:
 	var cards = ui._overlay.get_child(0).get_child(2)
 	await click(cards.get_child(3).get_global_rect().get_center())
 	check(ui.human_factions == ["jacobin"] and ui.ai_factions.size()==4,"单人分配错误")
+	while not ui._chronicle.visible and ui.session.state.phase == "A":
+		if ui._is_ai_faction(ui.session.current_faction()):
+			ui._ai_step()
+		else:
+			ui._on_option_pressed(0)
 	check(ui._chronicle.visible,"没有展示开局事件")
 	await test_drag()
 	await home()

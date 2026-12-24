@@ -12,7 +12,17 @@ static func _consume_first_ap_bonus(state, faction: String) -> int:
 		Factions.remove_modifier_source(state, "news_market_day_" + faction)
 	return bonus
 
-static func play_for_ap(state, faction: String, card_id: String, rng = null, interactive := false) -> Dictionary:
+static func ap_event_owner(state, faction: String, card_id: String) -> String:
+	var owner := get_faction(card_id)
+	return owner if owner != faction and owner in state.FACTION_IDS and not CardData.is_home(card_id) else ""
+
+static func event_executor(state, faction: String, card_id: String) -> String:
+	if card_id == "neutral_total_mobilization":
+		return state.ruling if state.ruling != "" else "jacobin"
+	var owner := ap_event_owner(state, faction, card_id)
+	return owner if owner != "" else faction
+
+static func play_for_ap(state, faction: String, card_id: String, rng = null, interactive := false, defer_event := false) -> Dictionary:
 	var card: Dictionary = CardData.all_cards().get(card_id, {})
 	if card.is_empty():
 		return {"ok": false, "log": "未知卡牌: " + card_id, "ap": 0, "decisions": []}
@@ -25,29 +35,19 @@ static func play_for_ap(state, faction: String, card_id: String, rng = null, int
 			"ap": ap,
 			"decisions": [],
 		}
-	var owner := str(card.get("faction", faction))
+	var owner := ap_event_owner(state, faction, card_id)
 	var decisions := []
 	var triggered_log := ""
-	var event_triggered := false
-	if owner != faction and owner != CardData.FACTION_NEUTRAL and owner in state.FACTION_IDS:
-		var event_ctx := {
-			"playing_faction": faction,
-			"owner_faction": owner,
-			"executor": owner,
-			"source": "hand_ap",
-			"card_id": card_id,
-			"rng": rng,
-			"interactive": false, # 被动触发的他派事件直接为归属派执行最优收益，免去跨座位中断
-		}
-		var res := CardEffects.new().execute(state, str(card.get("effect_id", "")), card.get("effect_params", {}), event_ctx)
+	if owner == "":
+		DeckManager.discard_hand_card(state, faction, card_id)
+	elif defer_event:
+		# 暂时离手，避免行动中再次弃置或从弃牌堆抽回。事件执行时再弃置或移出。
+		state.hands[faction].erase(card_id)
+		triggered_log = "（行动结束后触发 %s 事件）" % state.FACTION_NAMES[owner]
+	else:
+		var res := play_event(state, faction, card_id, rng, interactive, true)
 		decisions = res.get("decisions", [])
 		triggered_log = "（触发 %s 事件：%s）" % [state.FACTION_NAMES.get(owner, owner), str(res.get("log", ""))]
-		event_triggered = true
-	if event_triggered and CardData.is_once(card_id):
-		DeckManager.remove_once_card(state, faction, card_id)
-		triggered_log += "［★移出本局］"
-	else:
-		DeckManager.discard_hand_card(state, faction, card_id)
 	return {
 		"ok": true,
 		"log": "%s 打出【%s】获 %d AP%s" % [state.FACTION_NAMES.get(faction, faction), card.get("name", card_id), ap, triggered_log],
@@ -55,22 +55,20 @@ static func play_for_ap(state, faction: String, card_id: String, rng = null, int
 		"decisions": decisions,
 	}
 
-static func play_event(state, faction: String, card_id: String, rng = null, interactive := false) -> Dictionary:
+static func play_event(state, faction: String, card_id: String, rng = null, interactive := false, from_ap := false) -> Dictionary:
 	var card: Dictionary = CardData.all_cards().get(card_id, {})
 	if card.is_empty():
 		return {"ok": false, "log": "未知卡牌: " + card_id, "decisions": []}
 	var owner := str(card.get("faction", faction))
-	var executor := faction
-	if not CardData.is_home(card_id) and owner != faction and owner in state.FACTION_IDS:
-		executor = owner
+	var executor := event_executor(state, faction, card_id)
 	var event_ctx := {
 		"playing_faction": faction,
 		"owner_faction": owner,
-		"source": "home" if CardData.is_home(card_id) else "hand_event",
+		"source": "hand_ap" if from_ap else ("home" if CardData.is_home(card_id) else "hand_event"),
 		"card_id": card_id,
 		"executor": executor,
 		"rng": rng,
-		"interactive": interactive and (executor == faction),
+		"interactive": interactive,
 	}
 	var res := CardEffects.new().execute(state, str(card.get("effect_id", "")), card.get("effect_params", {}), event_ctx)
 	var suffix := ""
@@ -106,14 +104,14 @@ static func play_plot(state, faction: String, card_id: String, with_research := 
 		"decisions": [],
 	}
 
-static func resolve_neutral(state, card_id: String, playing_faction: String = "", rng = null) -> Dictionary:
+static func resolve_neutral(state, card_id: String, playing_faction: String = "", rng = null, interactive := false) -> Dictionary:
 	if playing_faction == "":
 		playing_faction = state.ruling
 	var card: Dictionary = CardData.all_cards().get(card_id, {})
 	if card.is_empty():
 		return {"ok": false, "log": "未知时事卡: " + card_id, "decisions": []}
 	var owner := str(card.get("faction", CardData.FACTION_NEUTRAL))
-	var event_ctx := {"playing_faction": playing_faction, "owner_faction": owner, "source": "neutral", "card_id": card_id, "rng": rng, "interactive": false}
+	var event_ctx := {"playing_faction": playing_faction, "owner_faction": owner, "source": "neutral", "card_id": card_id, "rng": rng, "interactive": interactive}
 	var res := CardEffects.new().execute(state, str(card.get("effect_id", "")), card.get("effect_params", {}), event_ctx)
 	DeckManager.discard_neutral(state, card_id)
 	return {"ok": true, "log": str(res.get("log", card.get("name", card_id))), "decisions": res.get("decisions", [])}

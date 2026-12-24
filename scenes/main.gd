@@ -150,6 +150,7 @@ func _build_ui() -> void:
 	add_child(_encyclopedia)
 	add_child(_chronicle)
 	_chronicle.confirmed.connect(_next_chronicle)
+	_chronicle.order_chosen.connect(_on_option_pressed)
 	_chronicle.encyclopedia_requested.connect(_open_encyclopedia)
 	_hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -328,12 +329,12 @@ func _rules_text() -> String:
 滚轮缩放，按住右键拖动，中键复位。点击巴黎标题放大城区，点减号收起。悬停可查看控制方、影响力、价值和安定度。各色圆点内是对应派别的影响力。点击地区筛选行动，点击底栏提示查看当前决策。
 
 [b]《热月前夜 v3.0》核心流程[/b]
-1. [b]A 时事[/b]：翻开 2 张时事卡立即结算。
+1. [b]A 时事[/b]：逐张结算 2 张时事卡。遇到《外省丰收》时，五派依次选区。
 2. [b]B 发牌与渐进混洗[/b]：五派【本命卡】回手（第 4 回合全面翻面进化）；第 3/5 回合混入中/晚期新牌；时代手牌补至 4 张（当权派 5 张）。
-3. [b]C 行动[/b]：轮流打牌——【本命卡】可放独门大招或当 2 AP；【时代牌】可作行动点（他派牌自动触发对方事件）、作事件（★唯一名场面触发后移出本局）、或作[b]密谋（每回合限 1 次：拿 2 AP，或免费研究 1 次 + 1 AP）[/b]。
-4. [b]D 议会[/b]：控制直通议会票（外省 2–3 票 + 巴黎区 1 票 + 立宪被动 2 票）→ 第 6 回合若恐怖轨 ≥3 触发[b]【热月政变表决】[/b] → 两场选人辩论 → 当权派法令[b]抽 2 选 1[/b]表决。
-5. [b]E 战争[/b]：第 3 回合（1792）起开战；原版 10/12/14 三波决战；[b]有效国力 = 基础 2 + 共和实控外省 − 王党叛乱省×2 + 修正[/b]；推进轨=2 时王党可发动【复辟政变】。
-6. [b]F 回合末[/b]：至多留 1 张隔夜牌蓄谋；第 2/4/6 回合记分（达 34 VP 且领先 ≥6 即【声望压倒】获胜）。
+3. [b]C 行动[/b]：轮流打牌——【本命卡】可放独门大招或当 2 AP；【时代牌】可作行动点、作事件（★唯一名场面触发后移出本局）、或作[b]密谋（每回合限 1 次：拿 2 AP，或免费研究 1 次 + 1 AP）[/b]。用他派牌拿 AP 时，你决定先触发事件还是先行动。事件中的选区和分支由归属派决定。
+4. [b]D 议会[/b]：控制直通议会票（外省 2–3 票 + 巴黎区 1 票 + 立宪固定 2 票 + 虚拟票）→ 第 6 回合若恐怖轨 ≥3 触发[b]【热月政变表决】[/b] → 两场选人辩论 → 当权派法令[b]抽 2 选 1[/b]表决。
+5. [b]E 战争[/b]：第 3 回合（1792）起开战；联军三波基础强度 10/12/14，法军连胜两波时第三波增至 19；[b]有效国力 = 基础 2 + 共和实控外省 − 王党叛乱省×2 + 修正[/b]；推进轨=2 时王党可发动【复辟政变】。
+6. [b]F 回合末[/b]：至多留 1 张隔夜牌蓄谋；第 2、4、6 回合计分。仅第 2、4 回合计分后，达 34 VP 且领先 ≥6 即【声望压倒】获胜。
 
 [b]极简五动作（3 地图 + 2 科学院）[/b]
 · 铺设影响（1–2 AP 自动算费） · 宣传攻势（1 AP 掷骰转化 / 2 AP 稳拆） · 煽动暴动（3 AP 掀桌）
@@ -624,6 +625,8 @@ func _online_sync(packet: Dictionary) -> void:
 
 func _reconnecting() -> void:
 	_selected_area = ""
+	if _chronicle.choosing_order():
+		_chronicle.dismiss()
 	if not _chronicle.visible:
 		_render_pending()
 	_action_hint.text = "连接中断，正在重连…"
@@ -957,11 +960,13 @@ func _refresh() -> void:
 
 func _next_chronicle() -> void:
 	var queue: Array = session.chronicle.queue
+	var ordering: bool = session.pending.get("kind") == "event_order" and _chronicle.is_node_ready() and not _is_ai_faction(session.current_faction())
+	var block_actions := not queue.is_empty() or ordering
 	if is_instance_valid(_privacy_button):
-		_privacy_button.disabled = not queue.is_empty()
-	_menu_buttons[0].disabled = not queue.is_empty()
-	_action_hint.disabled = not queue.is_empty()
-	if not queue.is_empty():
+		_privacy_button.disabled = block_actions
+	_menu_buttons[0].disabled = block_actions
+	_action_hint.disabled = block_actions
+	if block_actions:
 		# 保留查阅页，暂时收起行动，确认后恢复玩家选中的面板。
 		if _tabs.current_tab == 0:
 			_drawer.hide()
@@ -969,12 +974,13 @@ func _next_chronicle() -> void:
 		_board.set_highlight([])
 		_ai_timer.stop()
 		_ai_busy = false
+	if not queue.is_empty():
 		_action_hint.text = "革命纪事　·　等待确认"
 		_action_hint.tooltip_text = ""
 		var entry: Dictionary = queue.pop_front()
 		_chronicle.present(entry, queue.size(), _settings.bell_volume.value)
 		return
-	_drawer.visible = _menu_buttons[_tabs.current_tab].button_pressed
+	_drawer.visible = _menu_buttons[_tabs.current_tab].button_pressed and not (ordering and _tabs.current_tab == 0)
 	_board.drawer_width = -_drawer.offset_left if _drawer.visible else 0.0
 	# 遮挡模式：先把画面停在交接界面，再决定渲染谁的选项
 	var need_handoff := _maybe_handoff()
@@ -983,6 +989,10 @@ func _next_chronicle() -> void:
 		_show_endgame()
 		return
 	if need_handoff:
+		return
+	if ordering:
+		if play_mode != "online" or not _net.busy:
+			_chronicle.present_order(session.pending, CardData.all_cards()[session.pending.card], session.state.round)
 		return
 	_maybe_schedule_ai()
 
@@ -1299,6 +1309,11 @@ func _fill_actions() -> void:
 		who = "玩家 %d · %s" % [int(owner)+1,who]
 	_prompt_label.text = "%s%s%s" % [who, "（AI）" if is_ai else "", (" · " + ptxt) if ptxt != "" else ""]
 	_prompt_label.add_theme_color_override("font_color", FACTION_COLORS.get(faction, TEXT).lightened(0.45))
+	if kind == "event_order" and not is_ai and _chronicle.is_node_ready():
+		# 顺序选择只在纪事弹窗中呈现，效果由各选项的悬停提示显示。
+		_detail_label.text = ""
+		_board.set_highlight([])
+		return
 	_detail_label.text = str(p.get("detail", ""))
 
 	# 高亮可点击地区（行动、事件/能力选点、辩论选区均高亮地图）
